@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../../database/prisma.js";
 import { requireAdmin, AuthenticatedRequest } from "../../common/auth.middleware.js";
+import { slugFromText } from "../../common/slug.js";
 
 const ARTICLE_STATUSES = ["Draft", "Published", "Archived"] as const;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -15,16 +16,8 @@ function paging(req: Request, defaultLimit = 12) {
   return { page, limit, skip: (page - 1) * limit };
 }
 
-function slugify(text: string) {
-  return text
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80)
-    .replace(/-+$/g, "");
-}
+// Journal story slugs: up to 80 characters, cut at a word boundary (common/slug.ts).
+const slugify = (text: string) => slugFromText(text, 80);
 
 function validationError(res: Response, error: z.ZodError) {
   return res.status(400).json({

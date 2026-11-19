@@ -5,6 +5,7 @@
 //   node node_modules/tsx/dist/cli.mjs scripts/seo-content/seed-measurements.ts --apply       backup, then write
 //   … --overwrite   also replace measurements a product already has (by default those are kept)
 //   … --restore <backup.json>   put back the values from a backup
+//   … --only <slug,slug>   limit the run to these products (e.g. with --overwrite after a product moves category)
 //
 // Run from D:\saff\backend. It uses the database in backend/.env, which is the PRODUCTION database.
 import fs from "node:fs";
@@ -17,6 +18,8 @@ const apply = args.includes("--apply");
 const overwrite = args.includes("--overwrite");
 const restoreIdx = args.indexOf("--restore");
 const restoreFile = restoreIdx >= 0 ? args[restoreIdx + 1] : null;
+const onlyIdx = args.indexOf("--only");
+const onlySlugs = onlyIdx >= 0 ? String(args[onlyIdx + 1] || "").split(",").map((s) => s.trim()).filter(Boolean) : null;
 const BACKUPS = path.resolve(process.cwd(), "../backups");
 
 const kindOf = (p: { slug: string; title: string }) => {
@@ -41,8 +44,9 @@ async function main() {
       return;
     }
 
+    if (onlySlugs && !onlySlugs.length) throw new Error("--only needs a comma-separated list of product slugs");
     const products = await prisma.product.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...(onlySlugs ? { slug: { in: onlySlugs } } : {}) },
       select: { id: true, slug: true, title: true, measurements: true, variants: { where: { status: "Active" }, select: { size: true } } },
       orderBy: { createdAt: "asc" },
     });

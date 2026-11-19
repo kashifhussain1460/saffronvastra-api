@@ -1,4 +1,5 @@
 import { prisma } from "../../database/prisma.js";
+import { slugFromText } from "../../common/slug.js";
 import { withRealRatings } from "../reviews/reviews.router.js";
 import { measurementsForWrite, normalizeMeasurements } from "./measurements.js";
 
@@ -319,14 +320,8 @@ export async function getProductBySlug(slug: string, options: { includeUnpublish
 
 const CATALOGUE_STATUSES = ["Active", "Inactive", "Draft", "Archived"];
 
-function slugFromText(text: string) {
-  return text
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 120);
-}
+// slugFromText (common/slug.ts): only used when a new product or category is created without a slug; an existing
+// record keeps its slug (a live URL) unless the admin sends a new one.
 
 function requiredText(value: unknown, label: string, max: number) {
   const text = typeof value === "string" ? value.trim() : "";

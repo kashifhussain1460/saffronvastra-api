@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { prisma } from "../../database/prisma.js";
+import { legacySlugFromText, slugFromText } from "../../common/slug.js";
 
 export function httpError(statusCode: number, message: string) {
   const err: any = new Error(message);
@@ -51,14 +52,9 @@ setInterval(() => {
   }
 }, 15 * 60 * 1000).unref();
 
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 120);
-}
+// New products get a short, word-boundary slug (common/slug.ts). The old 120-character form is still checked below, so
+// a product imported before slugs were shortened is recognised as a duplicate when its CSV row is imported again.
+const slugify = (text: string): string => slugFromText(text);
 
 /**
  * Parses and generates an in-depth preview of the uploaded Etsy CSV.
@@ -217,6 +213,11 @@ export async function generateEtsyPreview(
       isDuplicate = true;
       existingProductId = existingSlugMap.get(slug.toLowerCase());
       duplicateReason = `Matches existing product slug: ${slug}`;
+    } else if (rawTitle && existingSlugMap.has(legacySlugFromText(rawTitle))) {
+      const legacySlug = legacySlugFromText(rawTitle);
+      isDuplicate = true;
+      existingProductId = existingSlugMap.get(legacySlug);
+      duplicateReason = `Matches existing product slug: ${legacySlug}`;
     }
 
     if (isDuplicate) {
