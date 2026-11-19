@@ -46,6 +46,9 @@ export const SETTING_GROUPS = {
     .object({
       freeShippingThreshold: rupees("Free shipping threshold", 10_000_000),
       flatFee: rupees("Shipping fee", 1_000_000),
+      // Read-only: GET /settings adds it from the DELIVERY_CHARGES env switch, and the admin form sends the group back
+      // unchanged. Accepted here so saving the settings page works; it is always recomputed on read.
+      deliveryChargesEnabled: z.boolean().optional(),
     })
     .strict(),
   cod: z
