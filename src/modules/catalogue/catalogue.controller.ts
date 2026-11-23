@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { audit, changes } from "../../common/audit.js";
 import { prisma } from "../../database/prisma.js";
+import { applyPromotions } from "../discounts/pricing.js";
 import {
   getCategories,
   getCategoryBySlug,
@@ -28,6 +29,16 @@ import {
 // Draft/Archived rows is decided here from the authenticated session.
 function isAdminRequest(req: Request): boolean {
   return (req as any).user?.roles?.includes("ADMIN") === true;
+}
+
+// Live sale prices are applied to every storefront response (staff browsing the shop see what customers see). The
+// /admin routes, and staff screens that edit prices (?pricing=stored), get the stored catalogue prices instead.
+function wantsStoredPrices(req: Request): boolean {
+  return req.baseUrl.endsWith("/admin") || (req.query.pricing === "stored" && isAdminRequest(req));
+}
+
+async function withSalePrices<T extends Record<string, any>>(req: Request, products: T[]): Promise<T[]> {
+  return wantsStoredPrices(req) ? products : applyPromotions(products);
 }
 
 // Expected errors carry a statusCode and a safe message. Anything else (for
@@ -88,6 +99,7 @@ export async function handleGetCollectionBySlug(req: Request, res: Response) {
   try {
     const slug = Array.isArray(req.params.slug) ? req.params.slug[0] : req.params.slug;
     const collection = await getCollectionBySlug(slug as string, { includeUnpublished: isAdminRequest(req) });
+    collection.products = await withSalePrices(req, collection.products as any[]);
     return res.status(200).json({ status: "success", data: collection });
   } catch (error: any) {
     return sendProductError(res, error, "The request could not be completed.");
@@ -130,6 +142,7 @@ export async function handleGetProducts(req: Request, res: Response) {
       newArrival: newArrival === "true",
     });
 
+    result.items = await withSalePrices(req, result.items as any[]);
     return res.status(200).json({ status: "success", ...result });
   } catch (error: any) {
     return sendProductError(res, error, "The request could not be completed.");
@@ -142,7 +155,7 @@ export async function handleGetProductsByIds(req: Request, res: Response) {
     const ids = raw.split(",").map((id) => id.trim()).filter(Boolean);
     if (ids.length > 50) return res.status(400).json({ status: "error", message: "Request at most 50 products at a time" });
     // Only published products are returned, whoever asks, so a saved item that was unpublished simply drops out.
-    const items = await getProductsByIds(ids);
+    const items = await withSalePrices(req, await getProductsByIds(ids));
     return res.status(200).json({ status: "success", items });
   } catch (error: any) {
     return sendProductError(res, error, "The request could not be completed.");
@@ -152,7 +165,9 @@ export async function handleGetProductsByIds(req: Request, res: Response) {
 export async function handleGetProductBySlug(req: Request, res: Response) {
   try {
     const slug = Array.isArray(req.params.slug) ? req.params.slug[0] : req.params.slug;
-    const product = await getProductBySlug(slug as string, { includeUnpublished: isAdminRequest(req) });
+    const raw = await getProductBySlug(slug as string, { includeUnpublished: isAdminRequest(req) });
+    const [product] = await withSalePrices(req, [raw]);
+    product.relatedProducts = await withSalePrices(req, raw.relatedProducts as any[]);
     return res.status(200).json({ status: "success", data: product });
   } catch (error: any) {
     return sendProductError(res, error, "The request could not be completed.");
@@ -163,6 +178,7 @@ export async function handleSearch(req: Request, res: Response) {
   try {
     const q = (req.query.q as string) || "";
     const result = await getProducts({ search: q, limit: 24 });
+    result.items = await withSalePrices(req, result.items as any[]);
     return res.status(200).json({ status: "success", query: q, ...result });
   } catch (error: any) {
     return sendProductError(res, error, "The request could not be completed.");

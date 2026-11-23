@@ -54,6 +54,19 @@ const envSchema = z.object({
   BLOB_READ_WRITE_TOKEN: z.string().optional(),
   CRON_SECRET: z.string().optional(),
   SOCIAL_PUBLISHING_ENABLED: z.string().optional(),
+  // Meta Conversions API (server-side Purchase). The token is created in Events Manager > the dataset > Settings.
+  META_PIXEL_ID: z.string().optional(),
+  META_CAPI_TOKEN: z.string().optional(),
+  META_CAPI_TEST_CODE: z.string().optional(), // only while testing in Events Manager > Test events
+  // Sale emails (marketing). They are sent by a background worker from a database queue, never inside a page request.
+  // recipients claimed per batch
+  EMAIL_CAMPAIGN_BATCH_SIZE: z.string().default("20").transform((val) => Math.max(0, parseInt(val, 10) || 0)),
+  // pause between two sends (simple rate limit for the mail server)
+  EMAIL_CAMPAIGN_SEND_DELAY_MS: z.string().default("200").transform((val) => Math.max(0, parseInt(val, 10) || 0)),
+  // attempts per recipient before it is marked Failed
+  EMAIL_CAMPAIGN_MAX_ATTEMPTS: z.string().default("5").transform((val) => Math.max(0, parseInt(val, 10) || 0)),
+  // how long one worker run may keep sending before it hands over to the next run
+  EMAIL_CAMPAIGN_WORKER_BUDGET_MS: z.string().default("60000").transform((val) => Math.max(0, parseInt(val, 10) || 0)),
   SOCIAL_TOKEN_KEY: z.string().optional(),
   // Instagram (existing names kept)
   INSTAGRAM_ACCOUNT_ID: z.string().optional(),

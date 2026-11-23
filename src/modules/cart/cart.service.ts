@@ -1,6 +1,7 @@
 import { prisma } from "../../database/prisma.js";
 import { generateUUID, hashToken } from "../../common/crypto.utils.js";
 import { AuthenticatedRequest } from "../../common/auth.middleware.js";
+import { loadPromotionIndex, priceLine, type PromotionIndex } from "../discounts/pricing.js";
 
 export interface CartOwner {
   userId: string | null;
@@ -66,7 +67,7 @@ export async function resolveCartOwner(req: AuthenticatedRequest): Promise<CartO
 /**
  * Format cart for client-facing response with computed pricing
  */
-export function formatCartResponse(cart: any) {
+export function formatCartResponse(cart: any, promotions: PromotionIndex = new Map(), now = new Date()) {
   if (!cart) {
     return {
       id: null,
@@ -88,8 +89,9 @@ export function formatCartResponse(cart: any) {
       product?.images?.[0]?.url ||
       "/images/brand/logo_emblem.png";
 
-    // The cart shows the current catalogue price, which is also what checkout charges.
-    const unitPriceMinor = variant?.priceOverrideMinor ?? product?.basePriceMinor ?? item.unitPriceSnapshotMinor;
+    // The cart shows the current catalogue price, with any live sale applied: the same price checkout charges.
+    const line = product ? priceLine(variant, product, promotions, now) : null;
+    const unitPriceMinor = line?.unitPriceMinor ?? item.unitPriceSnapshotMinor;
     const lineTotalMinor = unitPriceMinor * item.quantity;
 
     return {
@@ -99,6 +101,11 @@ export function formatCartResponse(cart: any) {
       quantity: item.quantity,
       unitPriceMinor,
       lineTotalMinor,
+      // the regular price and the sale it is reduced by (null when the item is not on sale)
+      originalUnitPriceMinor: line?.originalUnitPriceMinor ?? unitPriceMinor,
+      promotion: line?.promotion
+        ? { campaignId: line.promotion.campaignId, name: line.promotion.name, badgeText: line.promotion.badgeText, endsAt: line.promotion.endsAt.toISOString() }
+        : null,
       variant: variant
         ? {
             id: variant.id,
@@ -128,6 +135,7 @@ export function formatCartResponse(cart: any) {
 
   const subtotalMinor = items.reduce((sum: number, it: any) => sum + it.lineTotalMinor, 0);
   const totalItems = items.reduce((sum: number, it: any) => sum + it.quantity, 0);
+  const promotionSavingsMinor = items.reduce((sum: number, it: any) => sum + (it.originalUnitPriceMinor - it.unitPriceMinor) * it.quantity, 0);
 
   return {
     id: cart.id,
@@ -137,6 +145,7 @@ export function formatCartResponse(cart: any) {
     status: cart.status,
     items,
     subtotalMinor,
+    promotionSavingsMinor,
     totalItems,
     createdAt: cart.createdAt,
     updatedAt: cart.updatedAt,
@@ -220,7 +229,8 @@ export async function addItemToCart(owner: CartOwner, variantId: string, quantit
   }
 
   const cart = await getOrCreateActiveCart(owner);
-  const unitPriceSnapshotMinor = variant.priceOverrideMinor ?? variant.product.basePriceMinor;
+  // Snapshot only: the cart and checkout always re-price from the catalogue and the live sales.
+  const unitPriceSnapshotMinor = priceLine(variant, variant.product, await loadPromotionIndex()).unitPriceMinor;
 
   const existingItem = await prisma.cartItem.findFirst({
     where: {

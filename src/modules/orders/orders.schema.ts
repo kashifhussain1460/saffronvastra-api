@@ -36,6 +36,9 @@ export const placeOrderSchema = z.object({
   shippingMethod: z.enum(["standard", "express"]).default("standard"),
   items: orderItemsSchema.optional(),
   idempotencyKey: z.string().optional().nullable(),
+  // The total shown to the customer, in paise. Only compared with the server total (never used as a price): when they
+  // differ, for example because a sale just ended, the order is refused with 409 PRICE_CHANGED so the customer can review.
+  expectedTotalMinor: z.number().int().nonnegative().optional(),
 });
 
 export const updateOrderStatusSchema = z.object({

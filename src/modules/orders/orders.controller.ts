@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../../common/auth.middleware.js";
 import { generateUUID } from "../../common/crypto.utils.js";
 import { resolveCartOwner } from "../cart/cart.service.js";
+import { CAMPAIGN_COOKIE } from "../marketing/attribution.js";
 import { checkoutQuoteSchema, placeOrderSchema } from "./orders.schema.js";
 import {
   trackOrderPublic,
@@ -77,7 +78,9 @@ export async function checkout(req: AuthenticatedRequest, res: Response) {
 
     res.setHeader("Idempotency-Key", idempotencyKey);
 
-    const result = await placeOrder(owner, validated, idempotencyKey);
+    // the email campaign link the customer last followed, if any (set by the click tracker; only used for reporting)
+    const campaignToken = typeof req.cookies?.[CAMPAIGN_COOKIE] === "string" ? req.cookies[CAMPAIGN_COOKIE] : null;
+    const result = await placeOrder(owner, validated, idempotencyKey, { campaignToken });
 
     return res.status(result.statusCode).json(result.payload);
   } catch (error: any) {
@@ -88,7 +91,7 @@ export async function checkout(req: AuthenticatedRequest, res: Response) {
       return res.status(400).json({ status: "error", message: error.message });
     }
     if (error.statusCode === 409) {
-      return res.status(409).json({ status: "error", message: error.message });
+      return res.status(409).json({ status: "error", message: error.message, ...(error.code ? { code: error.code } : {}) });
     }
     const status =
       error.message.includes("empty cart") ||

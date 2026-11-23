@@ -24,22 +24,23 @@ model User {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  profile            CustomerProfile?
-  addresses          Address[]
-  userRoles          UserRole[]
-  authSessions       AuthSession[]
-  emailTokens        EmailVerificationToken[]
-  resetTokens        PasswordResetToken[]
-  notificationPref   NotificationPreference?
-  carts              Cart[]
-  wishlists          Wishlist[]
-  orders             Order[]
-  uploadedMedia      MediaAsset[]
-  orderStatusHistory OrderStatusHistory[]
-  orderNotes         OrderNote[]
-  reviews            Review[]
-  trackingSessions   TrackingSession[]
-  socialCampaigns    SocialCampaign[]
+  profile                 CustomerProfile?
+  addresses               Address[]
+  userRoles               UserRole[]
+  authSessions            AuthSession[]
+  emailTokens             EmailVerificationToken[]
+  resetTokens             PasswordResetToken[]
+  notificationPref        NotificationPreference?
+  carts                   Cart[]
+  wishlists               Wishlist[]
+  orders                  Order[]
+  uploadedMedia           MediaAsset[]
+  orderStatusHistory      OrderStatusHistory[]
+  orderNotes              OrderNote[]
+  reviews                 Review[]
+  trackingSessions        TrackingSession[]
+  socialCampaigns         SocialCampaign[]
+  emailCampaignRecipients EmailCampaignRecipient[]
 
   @@map("users")
 }
@@ -213,13 +214,14 @@ model Product {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  category               Category?               @relation(fields: [categoryId], references: [id])
-  variants               ProductVariant[]
-  images                 ProductImage[]
-  collections            CollectionProduct[]
-  wishlistItems          WishlistItem[]
-  reviews                Review[]
-  socialCampaignProducts SocialCampaignProduct[]
+  category                 Category?                 @relation(fields: [categoryId], references: [id])
+  variants                 ProductVariant[]
+  images                   ProductImage[]
+  collections              CollectionProduct[]
+  wishlistItems            WishlistItem[]
+  reviews                  Review[]
+  socialCampaignProducts   SocialCampaignProduct[]
+  discountCampaignProducts DiscountCampaignProduct[]
 
   @@index([status, categoryId])
   @@index([deletedAt])
@@ -405,25 +407,30 @@ model WishlistItem {
 }
 
 model Order {
-  id              String   @id @default(uuid())
-  orderNumber     String   @unique // e.g. ST10234
-  userId          String?
-  guestProfileId  String?
-  status          String   @default("Processing") // Pending, Processing, Ready to Ship, Shipped, Delivered, Cancelled
-  paymentStatus   String   @default("Pending") // Pending, Paid, Failed, Partially Refunded, Refunded
-  currency        String   @default("INR")
-  subtotalMinor   Int
-  shippingMinor   Int      @default(0)
-  taxMinor        Int      @default(0)
-  discountMinor   Int      @default(0)
-  totalMinor      Int
-  shippingAddress Json
-  billingAddress  Json?
-  paymentMethod   Json // { provider: "COD" | "CASHFREE" }
-  bespokeNotes    String?
-  couponCode      String? // code applied at checkout, kept so an unpaid order can give the use back
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id                     String   @id @default(uuid())
+  orderNumber            String   @unique // e.g. ST10234
+  userId                 String?
+  guestProfileId         String?
+  status                 String   @default("Processing") // Pending, Processing, Ready to Ship, Shipped, Delivered, Cancelled
+  paymentStatus          String   @default("Pending") // Pending, Paid, Failed, Partially Refunded, Refunded
+  currency               String   @default("INR")
+  subtotalMinor          Int
+  shippingMinor          Int      @default(0)
+  taxMinor               Int      @default(0)
+  discountMinor          Int      @default(0)
+  totalMinor             Int
+  shippingAddress        Json
+  billingAddress         Json?
+  paymentMethod          Json // { provider: "COD" | "CASHFREE" }
+  bespokeNotes           String?
+  couponCode             String? // code applied at checkout, kept so an unpaid order can give the use back
+  // Sale savings already included in the item prices (informational: subtotalMinor is the sum of the sale prices).
+  promotionDiscountMinor Int      @default(0)
+  // Email campaign that brought the customer to this order (last tracked click within the attribution window).
+  emailCampaignId        String?
+  emailRecipientId       String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 
   user          User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
   items         OrderItem[]
@@ -434,31 +441,39 @@ model Order {
   requests      OrderRequest[]
 
   @@index([userId, createdAt])
+  @@index([emailCampaignId])
   @@index([status, createdAt])
   @@map("orders")
 }
 
 model OrderItem {
-  id               String   @id @default(uuid())
-  orderId          String
-  productVariantId String?
-  productTitle     String
-  productSlug      String
-  productImage     String
-  sku              String
-  size             String
-  colour           String
-  quantity         Int      @default(1)
-  unitPriceMinor   Int
-  taxMinor         Int      @default(0)
-  lineTotalMinor   Int
-  createdAt        DateTime @default(now())
+  id                     String   @id @default(uuid())
+  orderId                String
+  productVariantId       String?
+  productTitle           String
+  productSlug            String
+  productImage           String
+  sku                    String
+  size                   String
+  colour                 String
+  quantity               Int      @default(1)
+  unitPriceMinor         Int
+  taxMinor               Int      @default(0)
+  lineTotalMinor         Int
+  // Price snapshot at purchase: the catalogue price before any sale, the sale saving on this line and which sale gave it.
+  // Null / 0 on orders placed before sales existed or without a sale.
+  originalUnitPriceMinor Int?
+  promotionDiscountMinor Int      @default(0)
+  discountCampaignId     String?
+  discountCampaignName   String?
+  createdAt              DateTime @default(now())
 
   order          Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
   productVariant ProductVariant?    @relation(fields: [productVariantId], references: [id], onDelete: SetNull)
   requestItems   OrderRequestItem[]
 
   @@index([orderId])
+  @@index([discountCampaignId])
   @@map("order_items")
 }
 
@@ -1091,4 +1106,148 @@ model SocialPublishLog {
 
   @@index([jobId, createdAt(sort: Desc)])
   @@map("social_publish_logs")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sales: time-boxed discount campaigns on selected products
+// ---------------------------------------------------------------------------------------------
+
+model DiscountCampaign {
+  id                  String    @id @default(uuid())
+  name                String
+  description         String?
+  badgeText           String? // short label shown on product cards, e.g. "Festive Sale"
+  discountType        String // PERCENTAGE (discountValue = whole percent) | FIXED_AMOUNT (discountValue = paise per unit)
+  discountValue       Int
+  maxDiscountMinor    Int? // optional cap per unit for a percentage discount
+  startsAt            DateTime
+  endsAt              DateTime
+  status              String    @default("Draft") // Draft, Active, Paused, Ended (admin intent; the live state also uses the dates)
+  allowCouponStacking Boolean   @default(false) // may a promo code also be used on these sale items?
+  version             Int       @default(1) // optimistic locking for concurrent admin edits
+  createdByUserId     String?
+  updatedByUserId     String?
+  activatedAt         DateTime?
+  endedAt             DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  products       DiscountCampaignProduct[]
+  emailCampaigns EmailCampaign[]
+
+  @@index([status, startsAt, endsAt])
+  @@map("discount_campaigns")
+}
+
+model DiscountCampaignProduct {
+  id         String   @id @default(uuid())
+  campaignId String
+  productId  String
+  createdAt  DateTime @default(now())
+
+  campaign DiscountCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  product  Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, productId])
+  @@index([productId])
+  @@map("discount_campaign_products")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Automated email marketing: one EmailCampaign per send, one recipient row per customer (the queue)
+// ---------------------------------------------------------------------------------------------
+
+model EmailCampaign {
+  id                 String    @id @default(uuid())
+  discountCampaignId String?
+  name               String
+  subject            String
+  preheader          String?
+  headline           String?
+  intro              String? // plain paragraphs; blank line starts a new paragraph
+  segment            String // FAVOURITE, CART, BOTH (favourites and/or cart)
+  status             String    @default("Draft") // Draft, Scheduled, Sending, Completed, Cancelled
+  scheduledAt        DateTime?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  cancelledAt        DateTime?
+  recipientCount     Int       @default(0)
+  sentCount          Int       @default(0)
+  failedCount        Int       @default(0)
+  skippedCount       Int       @default(0)
+  createdByUserId    String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  discountCampaign DiscountCampaign?        @relation(fields: [discountCampaignId], references: [id], onDelete: SetNull)
+  recipients       EmailCampaignRecipient[]
+  events           EmailCampaignEvent[]
+
+  @@index([status, scheduledAt])
+  @@index([discountCampaignId])
+  @@map("email_campaigns")
+}
+
+model EmailCampaignRecipient {
+  id                 String    @id @default(uuid())
+  emailCampaignId    String
+  discountCampaignId String? // set for sale emails: a customer gets one email per sale, whichever send it came from
+  userId             String
+  email              String // address at queue time; re-read from the account before sending
+  firstName          String?
+  source             String // FAVOURITE, CART, BOTH (why this customer was chosen)
+  productIds         String[]  @default([])
+  status             String    @default("Pending") // Pending, Sending, Sent, Failed, Skipped, Cancelled
+  attempts           Int       @default(0)
+  nextAttemptAt      DateTime  @default(now())
+  lockedAt           DateTime?
+  lastError          String?
+  skipReason         String?
+  token              String    @unique // opaque value for open / click tracking and unsubscribe
+  emailMessageId     String?
+  sentAt             DateTime?
+  openedAt           DateTime?
+  clickedAt          DateTime?
+  unsubscribedAt     DateTime?
+  convertedAt        DateTime?
+  convertedOrderId   String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  emailCampaign EmailCampaign        @relation(fields: [emailCampaignId], references: [id], onDelete: Cascade)
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events        EmailCampaignEvent[]
+
+  @@unique([emailCampaignId, userId])
+  @@unique([discountCampaignId, userId])
+  @@index([status, nextAttemptAt])
+  @@index([emailCampaignId, status])
+  @@map("email_campaign_recipients")
+}
+
+model EmailCampaignEvent {
+  id              String   @id @default(uuid())
+  emailCampaignId String
+  recipientId     String?
+  type            String // Queued, Sent, Failed, Retried, Skipped, Opened, Clicked, Unsubscribed, Converted, Cancelled
+  detail          Json?
+  createdAt       DateTime @default(now())
+
+  emailCampaign EmailCampaign           @relation(fields: [emailCampaignId], references: [id], onDelete: Cascade)
+  recipient     EmailCampaignRecipient? @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([emailCampaignId, type, createdAt])
+  @@index([recipientId])
+  @@map("email_campaign_events")
+}
+
+// Addresses that must never receive marketing email again (unsubscribed, bounced, complained, or blocked by staff).
+model EmailSuppression {
+  id        String   @id @default(uuid())
+  email     String   @unique // lower case
+  reason    String // Unsubscribed, Bounced, Complained, Manual
+  source    String? // e.g. email-campaign:<id>, admin
+  createdAt DateTime @default(now())
+
+  @@map("email_suppressions")
 }

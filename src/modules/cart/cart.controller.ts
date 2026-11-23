@@ -1,5 +1,6 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "../../common/auth.middleware.js";
+import { loadPromotionIndex } from "../discounts/pricing.js";
 import { addCartItemSchema, updateCartItemSchema } from "./cart.schema.js";
 import {
   resolveCartOwner,
@@ -30,7 +31,7 @@ export async function getCart(req: AuthenticatedRequest, res: Response) {
     setGuestCookieIfNeeded(res, owner);
 
     const cart = await getActiveCart(owner);
-    const formatted = formatCartResponse(cart);
+    const formatted = formatCartResponse(cart, await loadPromotionIndex());
 
     return res.status(200).json({
       status: "success",
@@ -48,7 +49,7 @@ export async function addItem(req: AuthenticatedRequest, res: Response) {
     setGuestCookieIfNeeded(res, owner);
 
     const updatedCart = await addItemToCart(owner, validated.variantId, validated.quantity);
-    const formatted = formatCartResponse(updatedCart);
+    const formatted = formatCartResponse(updatedCart, await loadPromotionIndex());
 
     return res.status(201).json({
       status: "success",
@@ -72,7 +73,7 @@ export async function updateItem(req: AuthenticatedRequest, res: Response) {
     setGuestCookieIfNeeded(res, owner);
 
     const updatedCart = await updateCartItemQuantity(owner, id, validated.quantity);
-    const formatted = formatCartResponse(updatedCart);
+    const formatted = formatCartResponse(updatedCart, await loadPromotionIndex());
 
     return res.status(200).json({
       status: "success",
@@ -95,7 +96,7 @@ export async function removeItem(req: AuthenticatedRequest, res: Response) {
     setGuestCookieIfNeeded(res, owner);
 
     const updatedCart = await removeCartItem(owner, id);
-    const formatted = formatCartResponse(updatedCart);
+    const formatted = formatCartResponse(updatedCart, await loadPromotionIndex());
 
     return res.status(200).json({
       status: "success",
@@ -114,7 +115,7 @@ export async function clearCart(req: AuthenticatedRequest, res: Response) {
     setGuestCookieIfNeeded(res, owner);
 
     const updatedCart = await clearActiveCart(owner);
-    const formatted = formatCartResponse(updatedCart);
+    const formatted = formatCartResponse(updatedCart, await loadPromotionIndex());
 
     return res.status(200).json({
       status: "success",

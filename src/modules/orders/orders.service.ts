@@ -10,6 +10,8 @@ import { cashfreeConfigured } from "../payments/cashfree.client.js";
 import { closeOnlinePayments } from "../payments/payments.service.js";
 import { refundableMinor } from "../payments/refunds.service.js";
 import { background } from "../../common/background.js";
+import { loadPromotionIndex, priceLine, type PromotionIndex, type PromotionRule } from "../discounts/pricing.js";
+import { recordConversion, resolveAttribution } from "../marketing/attribution.js";
 
 export interface QuoteParams {
   owner: CartOwner;
@@ -29,6 +31,23 @@ export interface ResolvedLineItem {
   unitPriceMinor: number;
   lineTotalMinor: number;
   coverImage: string;
+  /** Catalogue price per unit before any sale. */
+  originalUnitPriceMinor: number;
+  /** Sale saving on the whole line (per-unit saving x quantity). */
+  promotionDiscountMinor: number;
+  promotion: PromotionRule | null;
+}
+
+/** Lines a promo code may apply to: not on sale, or on a sale that allows promo codes on top. */
+export function couponEligibleItems(items: ResolvedLineItem[]) {
+  return items.filter((it) => !it.promotion || it.promotion.allowCouponStacking);
+}
+
+function priceChanged(message: string) {
+  const error: any = new Error(message);
+  error.statusCode = 409;
+  error.code = "PRICE_CHANGED";
+  return error;
 }
 
 /**
@@ -36,9 +55,13 @@ export interface ResolvedLineItem {
  */
 export async function resolveLineItems(
   owner: CartOwner,
-  explicitItems?: Array<{ variantId: string; quantity: number }>
+  explicitItems?: Array<{ variantId: string; quantity: number }>,
+  pricing: { promotions?: PromotionIndex; now?: Date } = {}
 ): Promise<{ items: ResolvedLineItem[]; subtotalMinor: number; activeCartId: string | null }> {
   let activeCartId: string | null = null;
+  // Prices always come from the catalogue and the sales as they are in the database now (never from the browser).
+  const promotions = pricing.promotions ?? (await loadPromotionIndex({ fresh: true }));
+  const now = pricing.now ?? new Date();
   const resolved: ResolvedLineItem[] = [];
 
   if (explicitItems && explicitItems.length > 0) {
@@ -58,7 +81,8 @@ export async function resolveLineItems(
         throw new Error(`Variant ${item.variantId} is inactive or does not exist`);
       }
 
-      const unitPriceMinor = variant.priceOverrideMinor ?? variant.product.basePriceMinor;
+      const price = priceLine(variant, variant.product, promotions, now);
+      const unitPriceMinor = price.unitPriceMinor;
       const lineTotalMinor = unitPriceMinor * item.quantity;
       const coverImage =
         variant.product.images.find((img) => img.isCover)?.url ||
@@ -73,6 +97,9 @@ export async function resolveLineItems(
         unitPriceMinor,
         lineTotalMinor,
         coverImage,
+        originalUnitPriceMinor: price.originalUnitPriceMinor,
+        promotionDiscountMinor: price.promotionDiscountPerUnitMinor * item.quantity,
+        promotion: price.promotion,
       });
     }
   } else {
@@ -91,7 +118,8 @@ export async function resolveLineItems(
         }
 
         // Always the current catalogue price. The price saved when the item was added to the cart can be out of date.
-        const unitPriceMinor = variant.priceOverrideMinor ?? product.basePriceMinor;
+        const price = priceLine(variant, product, promotions, now);
+        const unitPriceMinor = price.unitPriceMinor;
         const lineTotalMinor = unitPriceMinor * item.quantity;
         const coverImage =
           product.images?.find((img: any) => img.isCover)?.url ||
@@ -106,6 +134,9 @@ export async function resolveLineItems(
           unitPriceMinor,
           lineTotalMinor,
           coverImage,
+          originalUnitPriceMinor: price.originalUnitPriceMinor,
+          promotionDiscountMinor: price.promotionDiscountPerUnitMinor * item.quantity,
+          promotion: price.promotion,
         });
       }
     }
@@ -118,8 +149,11 @@ export async function resolveLineItems(
 /**
  * Calculate checkout quote with discounts, shipping, and tax
  */
-export async function calculateQuote(params: QuoteParams) {
-  const { items, subtotalMinor } = await resolveLineItems(params.owner, params.items);
+export async function calculateQuote(params: QuoteParams, resolved?: { items: ResolvedLineItem[]; subtotalMinor: number }) {
+  const { items, subtotalMinor } = resolved ?? (await resolveLineItems(params.owner, params.items));
+  const promotionSavingsMinor = items.reduce((sum, it) => sum + it.promotionDiscountMinor, 0);
+  const couponItems = couponEligibleItems(items);
+  const couponSubtotalMinor = couponItems.reduce((sum, it) => sum + it.lineTotalMinor, 0);
 
   let discountMinor = 0;
   let appliedCoupon: any = null;
@@ -127,8 +161,12 @@ export async function calculateQuote(params: QuoteParams) {
   if (params.couponCode && params.couponCode.trim()) {
     const cleanCode = params.couponCode.trim().toUpperCase();
     const coupon = await prisma.coupon.findUnique({ where: { code: cleanCode } });
+    // A sale decides whether a promo code may be used on top of it. Lines on a sale that does not allow it are left out.
+    if (coupon && coupon.status === "Active" && couponItems.length === 0) {
+      throw couponError("Promo codes can't be combined with the sale prices in your bag. Remove the code to keep the sale price.");
+    }
     // Throws a 400 with a plain message when the code cannot be used on this order.
-    discountMinor = evaluateCoupon(coupon, subtotalMinor, { items, owner: params.owner });
+    discountMinor = evaluateCoupon(coupon, couponSubtotalMinor, { items: couponItems, owner: params.owner });
     appliedCoupon = {
       code: coupon!.code,
       type: coupon!.type,
@@ -164,6 +202,8 @@ export async function calculateQuote(params: QuoteParams) {
     currency: "INR",
     subtotalMinor,
     discountMinor,
+    // already included in subtotalMinor (the items are priced at the sale price); shown as "You save"
+    promotionSavingsMinor,
     shippingMinor,
     deliveryChargesEnabled: deliveryChargesActive,
     codFeeMinor,
@@ -182,8 +222,10 @@ export async function calculateQuote(params: QuoteParams) {
       colour: it.variant.colourName,
       quantity: it.quantity,
       unitPriceMinor: it.unitPriceMinor,
+      originalUnitPriceMinor: it.originalUnitPriceMinor,
       lineTotalMinor: it.lineTotalMinor,
       image: it.coverImage,
+      promotion: it.promotion ? { name: it.promotion.name, badgeText: it.promotion.badgeText } : null,
     })),
   };
 }
@@ -230,7 +272,8 @@ export function buildOrderStepper(orderStatus: string, statusHistory: any[] = []
 export async function placeOrder(
   owner: CartOwner,
   data: any,
-  idempotencyKey?: string | null
+  idempotencyKey?: string | null,
+  context: { campaignToken?: string | null } = {}
 ) {
   // 1. Idempotency Check (Fast Path for existing keys)
   if (idempotencyKey) {
@@ -253,21 +296,37 @@ export async function placeOrder(
   if (paymentProvider !== "COD" && paymentProvider !== "CASHFREE") throw couponError("Choose a payment method.");
   const isOnline = paymentProvider === "CASHFREE";
 
-  // 2. Resolve items
-  const { items, subtotalMinor, activeCartId } = await resolveLineItems(owner, data.items);
+  // 2. Resolve items, priced from the database and the sales live at this moment
+  const pricedAt = new Date();
+  const promotions = await loadPromotionIndex({ fresh: true });
+  const resolved = await resolveLineItems(owner, data.items, { promotions, now: pricedAt });
+  const { items, activeCartId } = resolved;
   if (items.length === 0) {
     throw new Error("Cannot checkout with an empty cart");
   }
 
   // 3. Compute final quote
-  const quote = await calculateQuote({
-    owner,
-    couponCode: data.couponCode,
-    shippingAddress: data.shippingAddress,
-    shippingMethod: data.shippingMethod,
-    items: data.items,
-    paymentProvider,
-  });
+  const quote = await calculateQuote(
+    {
+      owner,
+      couponCode: data.couponCode,
+      shippingAddress: data.shippingAddress,
+      shippingMethod: data.shippingMethod,
+      items: data.items,
+      paymentProvider,
+    },
+    resolved
+  );
+
+  // The total the customer saw must still be the total: a sale that started or ended (or a price change) since the
+  // checkout page loaded is shown to them before anything is charged.
+  if (typeof data.expectedTotalMinor === "number" && data.expectedTotalMinor !== quote.totalMinor) {
+    throw priceChanged("A price in your bag has just changed. Please check the updated total and place the order again.");
+  }
+  const couponItems = couponEligibleItems(items);
+  const couponSubtotalMinor = couponItems.reduce((sum, it) => sum + it.lineTotalMinor, 0);
+  const usedSaleIds = Array.from(new Set(items.map((it) => it.promotion?.campaignId).filter((id): id is string => Boolean(id))));
+  const attribution = await resolveAttribution(context.campaignToken);
 
   // 4. Generate unique readable orderNumber (ST10234 format)
   let orderNumber = "";
@@ -293,6 +352,17 @@ export async function placeOrder(
   // 5. Atomic transaction with race-condition safe idempotency insert
   try {
     const result = await prisma.$transaction(async (tx) => {
+      // 5.0 Every sale used for these prices must still be switched on and running now.
+      if (usedSaleIds.length) {
+        const now = new Date();
+        const stillLive = await tx.discountCampaign.count({
+          where: { id: { in: usedSaleIds }, status: "Active", startsAt: { lte: now }, endsAt: { gt: now } },
+        });
+        if (stillLive !== usedSaleIds.length) {
+          throw priceChanged("A sale on an item in your bag has just ended. Please check the updated price and place the order again.");
+        }
+      }
+
       // 5.1 Create Order
       const order = await tx.order.create({
         data: {
@@ -314,6 +384,9 @@ export async function placeOrder(
           paymentMethod: { provider: paymentProvider },
           bespokeNotes: data.bespokeNotes || null,
           couponCode: quote.coupon?.code ?? null,
+          promotionDiscountMinor: quote.promotionSavingsMinor,
+          emailCampaignId: attribution?.emailCampaignId ?? null,
+          emailRecipientId: attribution?.recipientId ?? null,
         },
       });
 
@@ -334,6 +407,10 @@ export async function placeOrder(
               unitPriceMinor: item.unitPriceMinor,
               taxMinor: 0,
               lineTotalMinor: item.lineTotalMinor,
+              originalUnitPriceMinor: item.originalUnitPriceMinor,
+              promotionDiscountMinor: item.promotionDiscountMinor,
+              discountCampaignId: item.promotion?.campaignId ?? null,
+              discountCampaignName: item.promotion?.name ?? null,
             },
           })
         )
@@ -369,7 +446,7 @@ export async function placeOrder(
       if (quote.coupon) {
         const liveCoupon = await tx.coupon.findUnique({ where: { code: quote.coupon.code } });
         // Checked again inside the transaction so two orders cannot both take the last use.
-        evaluateCoupon(liveCoupon, subtotalMinor, { items, owner });
+        evaluateCoupon(liveCoupon, couponSubtotalMinor, { items: couponItems, owner });
         const claimed = await tx.coupon.updateMany({
           where: {
             code: quote.coupon.code,
@@ -498,6 +575,8 @@ export async function placeOrder(
         console.warn("[CHECKOUT_ANALYTICS_ATTRIBUTION_WARN]", err);
       }
     })();
+
+    if (attribution) background(recordConversion(attribution, result.order.id));
 
     // Cash on Delivery orders are confirmed now. Online orders are confirmed (and these messages sent) when the payment arrives.
     if (!isOnline) {

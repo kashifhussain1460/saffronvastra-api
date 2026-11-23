@@ -8,6 +8,10 @@
     {
       "path": "/api/v1/internal/cron/social",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/v1/internal/cron/email-campaigns",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

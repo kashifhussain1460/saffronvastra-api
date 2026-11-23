@@ -1,4 +1,5 @@
 import { BRAND_IDENTITY } from "../../config/brand.js";
+import { sampleSaleCampaignEmail } from "../marketing/campaignEmail.js";
 import {
   paymentFailedEmail,
   refundUpdateEmail,
@@ -62,6 +63,7 @@ export type TemplateName =
   | "contact-reply"
   | "newsletter-welcome"
   | "newsletter-campaign"
+  | "sale-campaign"
   | "test-email";
 
 export const TEMPLATE_NAMES: TemplateName[] = [
@@ -88,6 +90,7 @@ export const TEMPLATE_NAMES: TemplateName[] = [
   "contact-reply",
   "newsletter-welcome",
   "newsletter-campaign",
+  "sale-campaign",
   "test-email",
 ];
 
@@ -640,6 +643,8 @@ export function renderSample(template: TemplateName, sentBy: string): RenderedEm
       return newsletterWelcomeEmail({ unsubscribeUrl: siteUrl("/newsletter/unsubscribe?token=sample") });
     case "newsletter-campaign":
       return newsletterCampaignEmail({ subject: "The Velvet Edit has arrived", preheader: "New pieces, hand embroidered in Jaipur.", body: "Our newest velvet jackets are here, each one embroidered by hand.\n\nSee them all at " + siteUrl("/collections/velvet-jackets"), unsubscribeUrl: siteUrl("/newsletter/unsubscribe?token=sample") });
+    case "sale-campaign":
+      return sampleSaleCampaignEmail();
     case "test-email":
       return testEmail({ sentBy });
   }
