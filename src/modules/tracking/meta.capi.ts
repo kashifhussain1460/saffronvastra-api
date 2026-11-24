@@ -78,7 +78,7 @@ metaTrackingRouter.post("/purchase", async (req: Request, res: Response) => {
     const where = owner.userId ? { userId: owner.userId } : owner.guestProfileId ? { guestProfileId: owner.guestProfileId } : null;
     if (!where) return res.status(404).json({ status: "error", message: "Order not found" });
     const order = await prisma.order.findFirst({
-      where: { orderNumber: parsed.data.orderNumber, ...where },
+      where: { orderNumber: parsed.data.orderNumber, deletedAt: null, ...where },
       include: { items: true, user: { select: { email: true } } },
     });
     if (!order) return res.status(404).json({ status: "error", message: "Order not found" });

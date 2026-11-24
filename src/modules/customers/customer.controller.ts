@@ -178,13 +178,13 @@ async function orderStats(userIds: string[]) {
   const [all, spend] = await Promise.all([
     prisma.order.groupBy({
       by: ["userId"],
-      where: { userId: { in: userIds } },
+      where: { userId: { in: userIds }, deletedAt: null },
       _count: { _all: true },
       _max: { createdAt: true },
     }),
     prisma.order.groupBy({
       by: ["userId"],
-      where: { userId: { in: userIds }, status: { not: "Cancelled" } },
+      where: { userId: { in: userIds }, status: { not: "Cancelled" }, deletedAt: null },
       _sum: { totalMinor: true },
     }),
   ]);

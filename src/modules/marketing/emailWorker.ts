@@ -131,7 +131,7 @@ async function processRecipient(r: ClaimedRow, sender: Sender, cache: Map<string
       select: { product: { select: { id: true, title: true, slug: true, basePriceMinor: true, images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true, isCover: true } } } } },
     }),
     prisma.orderItem.findMany({
-      where: { order: { userId: r.userId, status: { not: "Cancelled" } }, productVariant: { productId: { in: r.productIds } } },
+      where: { order: { userId: r.userId, deletedAt: null, status: { not: "Cancelled" } }, productVariant: { productId: { in: r.productIds } } },
       select: { productVariant: { select: { productId: true } } },
     }),
   ]);

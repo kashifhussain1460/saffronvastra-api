@@ -628,7 +628,7 @@ export async function getCustomerOrders(owner: CartOwner) {
   }
 
   const orders = await prisma.order.findMany({
-    where: whereClause,
+    where: { ...whereClause, deletedAt: null },
     orderBy: { createdAt: "desc" },
     include: {
       items: true,
@@ -685,6 +685,7 @@ export async function getOrderDetail(
   const order = await prisma.order.findFirst({
     where: {
       OR: [{ id: cleanId }, { orderNumber: cleanId }, { orderNumber: `ST${cleanId}` }],
+      ...(isAdmin ? {} : { deletedAt: null }),
     },
     include: {
       items: true,
@@ -802,8 +803,8 @@ export async function getOrderDetail(
  */
 export async function trackOrderPublic(orderNumber: string, email: string) {
   const clean = orderNumber.replace(/^#/, "").trim().toUpperCase();
-  const order = await prisma.order.findUnique({
-    where: { orderNumber: clean },
+  const order = await prisma.order.findFirst({
+    where: { orderNumber: clean, deletedAt: null },
     include: { items: true, shipments: { orderBy: { createdAt: "desc" }, take: 1 }, statusHistory: { orderBy: { createdAt: "asc" } } },
   });
   const stored = String((order?.shippingAddress as any)?.email || "").trim().toLowerCase();
@@ -837,12 +838,14 @@ export async function getAdminOrders(filters: {
   limit?: number;
   startDate?: string;
   endDate?: string;
+  /** "only" lists the soft-deleted orders (to review or restore them); anything else lists live orders. */
+  deleted?: string;
 }) {
   const page = Math.max(1, filters.page || 1);
   const limit = Math.max(1, Math.min(100, filters.limit || 10));
   const skip = (page - 1) * limit;
 
-  const where: any = {};
+  const where: any = { deletedAt: filters.deleted === "only" ? { not: null } : null };
 
   if (filters.status && filters.status !== "all" && filters.status !== "All Orders") {
     where.status = filters.status;
@@ -899,15 +902,15 @@ export async function getAdminOrders(filters: {
         },
       }),
       prisma.order.count({ where }),
-      prisma.order.count(),
-      prisma.order.count({ where: { status: "Processing" } }),
-      prisma.order.count({ where: { status: "Ready to Ship" } }),
-      prisma.order.count({ where: { status: "Shipped" } }),
-      prisma.order.count({ where: { status: "Delivered" } }),
+      prisma.order.count({ where: { deletedAt: null } }),
+      prisma.order.count({ where: { status: "Processing", deletedAt: null } }),
+      prisma.order.count({ where: { status: "Ready to Ship", deletedAt: null } }),
+      prisma.order.count({ where: { status: "Shipped", deletedAt: null } }),
+      prisma.order.count({ where: { status: "Delivered", deletedAt: null } }),
       // Revenue is money actually received (successful payments) minus refunds that were completed.
-      prisma.payment.aggregate({ where: { status: "SUCCESS" }, _sum: { amountMinor: true } }),
+      prisma.payment.aggregate({ where: { status: "SUCCESS", order: { deletedAt: null } }, _sum: { amountMinor: true } }),
     ]);
-  const refundedTotal = await prisma.refund.aggregate({ where: { status: "COMPLETED" }, _sum: { amountMinor: true } });
+  const refundedTotal = await prisma.refund.aggregate({ where: { status: "COMPLETED", payment: { order: { deletedAt: null } } }, _sum: { amountMinor: true } });
 
   const items = orders.map((order) => {
     const addr = order.shippingAddress as any;
@@ -980,6 +983,49 @@ function conflict(message: string) {
   const error: any = new Error(message);
   error.statusCode = 409;
   return error;
+}
+
+/**
+ * Soft delete (staff only). The order row, its items, payments, shipments and history are kept untouched; the order is
+ * only hidden from lists, reports, the customer's account and tracking, and held out of marketing audiences. It can be
+ * restored. Nothing is refunded, cancelled or sent: deleting an order is not a status change.
+ * Accepts order numbers (with or without "#") or ids. Returns what was changed and what was not found.
+ */
+export async function softDeleteOrders(refs: string[], actorUserId: string, reason: string) {
+  const clean = Array.from(new Set(refs.map((r) => String(r).replace(/^#/, "").trim()).filter(Boolean))).slice(0, 200);
+  if (clean.length === 0) {
+    const error: any = new Error("Choose at least one order.");
+    error.statusCode = 400;
+    throw error;
+  }
+  const orders = await prisma.order.findMany({
+    where: { OR: [{ id: { in: clean } }, { orderNumber: { in: clean } }], deletedAt: null },
+    select: { id: true, orderNumber: true },
+  });
+  const updated = await prisma.order.updateMany({
+    where: { id: { in: orders.map((o) => o.id) }, deletedAt: null },
+    data: { deletedAt: new Date(), deletedByUserId: actorUserId, deletedReason: reason.slice(0, 300) },
+  });
+  const found = new Set(orders.map((o) => o.orderNumber));
+  return {
+    deleted: updated.count,
+    orderNumbers: orders.map((o) => o.orderNumber),
+    notFound: clean.filter((c) => !orders.some((o) => o.id === c || o.orderNumber === c)),
+    alreadyDeletedOrMissing: found.size === 0 ? clean : [],
+  };
+}
+
+export async function restoreOrders(refs: string[]) {
+  const clean = Array.from(new Set(refs.map((r) => String(r).replace(/^#/, "").trim()).filter(Boolean))).slice(0, 200);
+  const orders = await prisma.order.findMany({
+    where: { OR: [{ id: { in: clean } }, { orderNumber: { in: clean } }], deletedAt: { not: null } },
+    select: { id: true, orderNumber: true },
+  });
+  const updated = await prisma.order.updateMany({
+    where: { id: { in: orders.map((o) => o.id) } },
+    data: { deletedAt: null, deletedByUserId: null, deletedReason: null },
+  });
+  return { restored: updated.count, orderNumbers: orders.map((o) => o.orderNumber) };
 }
 
 export async function updateOrderStatus(

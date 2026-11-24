@@ -58,7 +58,7 @@ function audienceSql(discountCampaignId: string, segment: Segment) {
         FROM "order_items" oi
         JOIN "orders" o ON o."id" = oi."orderId"
         JOIN "product_variants" v ON v."id" = oi."productVariantId"
-       WHERE o."userId" IN (SELECT user_id FROM matches) AND o."status" <> 'Cancelled'
+       WHERE o."userId" IN (SELECT user_id FROM matches) AND o."status" <> 'Cancelled' AND o."deletedAt" IS NULL
     ),
     per_user AS (
       SELECT m.user_id,

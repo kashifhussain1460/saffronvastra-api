@@ -8,7 +8,10 @@ import {
   createOrderShipment,
   addOrderNote,
   updateOrderPaymentStatus,
+  softDeleteOrders,
+  restoreOrders,
 } from "./orders.service.js";
+import { audit } from "../../common/audit.js";
 
 // Not-found and conflict errors are safe to show; anything else is logged and hidden.
 function sendOrderError(res: Response, error: any) {
@@ -32,6 +35,7 @@ export async function listAdminOrders(req: AuthenticatedRequest, res: Response) 
       limit,
       startDate,
       endDate,
+      deleted,
     } = req.query;
 
     const result = await getAdminOrders({
@@ -42,6 +46,7 @@ export async function listAdminOrders(req: AuthenticatedRequest, res: Response) 
       limit: limit ? parseInt(String(limit), 10) : 10,
       startDate: startDate ? String(startDate) : undefined,
       endDate: endDate ? String(endDate) : undefined,
+      deleted: deleted === "only" ? "only" : undefined,
     });
 
     return res.status(200).json({
@@ -50,6 +55,34 @@ export async function listAdminOrders(req: AuthenticatedRequest, res: Response) 
     });
   } catch (error: any) {
     return res.status(500).json({ status: "error", message: error.message });
+  }
+}
+
+// POST /admin/orders/delete { orderNumbers: string[], reason?: string }: soft delete, reversible, audit logged.
+export async function postDeleteOrders(req: AuthenticatedRequest, res: Response) {
+  try {
+    const refs = Array.isArray(req.body?.orderNumbers) ? req.body.orderNumbers.filter((v: unknown) => typeof v === "string") : [];
+    const reason = typeof req.body?.reason === "string" && req.body.reason.trim() ? req.body.reason.trim() : "Deleted by admin";
+    const result = await softDeleteOrders(refs, req.user!.id, reason);
+    await audit(req, { action: "ORDERS_SOFT_DELETE", entityType: "Order", details: { count: result.deleted, orderNumbers: result.orderNumbers, reason } });
+    return res.status(200).json({
+      status: "success",
+      message: result.deleted === 1 ? "1 order deleted. It can be restored from the Deleted view." : `${result.deleted} orders deleted. They can be restored from the Deleted view.`,
+      data: result,
+    });
+  } catch (error: any) {
+    return sendOrderError(res, error);
+  }
+}
+
+export async function postRestoreOrders(req: AuthenticatedRequest, res: Response) {
+  try {
+    const refs = Array.isArray(req.body?.orderNumbers) ? req.body.orderNumbers.filter((v: unknown) => typeof v === "string") : [];
+    const result = await restoreOrders(refs);
+    await audit(req, { action: "ORDERS_RESTORE", entityType: "Order", details: { count: result.restored, orderNumbers: result.orderNumbers } });
+    return res.status(200).json({ status: "success", message: `${result.restored} order(s) restored.`, data: result });
+  } catch (error: any) {
+    return sendOrderError(res, error);
   }
 }
 

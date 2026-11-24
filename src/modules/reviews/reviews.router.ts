@@ -146,6 +146,7 @@ async function hasDeliveredPurchase(userId: string, product: { id: string; slug:
   const found = await prisma.order.findFirst({
     where: {
       userId,
+      deletedAt: null,
       status: "Delivered",
       items: { some: { OR: [{ productVariant: { is: { productId: product.id } } }, { productSlug: product.slug }] } },
     },

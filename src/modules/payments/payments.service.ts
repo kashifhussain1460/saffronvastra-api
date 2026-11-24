@@ -464,7 +464,7 @@ export async function reconcilePendingPayments(limit = 40) {
   // An online order that was never paid does not stay open forever.
   const cutoff = new Date(now - ONLINE_PAYMENT_HOLD_HOURS * 60 * 60 * 1000);
   const stale = await prisma.order.findMany({
-    where: { status: "Pending", paymentStatus: { in: ["Pending", "Failed"] }, createdAt: { lt: cutoff }, paymentMethod: { path: ["provider"], equals: "CASHFREE" } },
+    where: { deletedAt: null, status: "Pending", paymentStatus: { in: ["Pending", "Failed"] }, createdAt: { lt: cutoff }, paymentMethod: { path: ["provider"], equals: "CASHFREE" } },
     select: { id: true },
     take: limit,
   });

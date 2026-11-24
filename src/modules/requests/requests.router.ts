@@ -90,7 +90,7 @@ requestEvidenceRouter.post(
       // Only someone who has placed an order may upload. (Every visitor gets a guest id, so that alone proves nothing.)
       const owner = await resolveCartOwner(req);
       const owned = owner.userId || owner.guestProfileId
-        ? await prisma.order.count({ where: { OR: [...(owner.userId ? [{ userId: owner.userId }] : []), ...(owner.guestProfileId ? [{ guestProfileId: owner.guestProfileId }] : [])] } })
+        ? await prisma.order.count({ where: { deletedAt: null, OR: [...(owner.userId ? [{ userId: owner.userId }] : []), ...(owner.guestProfileId ? [{ guestProfileId: owner.guestProfileId }] : [])] } })
         : 0;
       if (owned === 0) throw new AppError(401, "UNAUTHORIZED", "Photos can be attached to a request for one of your orders.");
       const file = req.file;

@@ -407,17 +407,17 @@ model WishlistItem {
 }
 
 model Order {
-  id                     String   @id @default(uuid())
-  orderNumber            String   @unique // e.g. ST10234
+  id                     String    @id @default(uuid())
+  orderNumber            String    @unique // e.g. ST10234
   userId                 String?
   guestProfileId         String?
-  status                 String   @default("Processing") // Pending, Processing, Ready to Ship, Shipped, Delivered, Cancelled
-  paymentStatus          String   @default("Pending") // Pending, Paid, Failed, Partially Refunded, Refunded
-  currency               String   @default("INR")
+  status                 String    @default("Processing") // Pending, Processing, Ready to Ship, Shipped, Delivered, Cancelled
+  paymentStatus          String    @default("Pending") // Pending, Paid, Failed, Partially Refunded, Refunded
+  currency               String    @default("INR")
   subtotalMinor          Int
-  shippingMinor          Int      @default(0)
-  taxMinor               Int      @default(0)
-  discountMinor          Int      @default(0)
+  shippingMinor          Int       @default(0)
+  taxMinor               Int       @default(0)
+  discountMinor          Int       @default(0)
   totalMinor             Int
   shippingAddress        Json
   billingAddress         Json?
@@ -425,12 +425,16 @@ model Order {
   bespokeNotes           String?
   couponCode             String? // code applied at checkout, kept so an unpaid order can give the use back
   // Sale savings already included in the item prices (informational: subtotalMinor is the sum of the sale prices).
-  promotionDiscountMinor Int      @default(0)
+  promotionDiscountMinor Int       @default(0)
   // Email campaign that brought the customer to this order (last tracked click within the attribution window).
   emailCampaignId        String?
   emailRecipientId       String?
-  createdAt              DateTime @default(now())
-  updatedAt              DateTime @updatedAt
+  // Soft delete (staff only): the order row, its payments and history are kept; it is hidden from lists, reports and customers.
+  deletedAt              DateTime?
+  deletedByUserId        String?
+  deletedReason          String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   user          User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
   items         OrderItem[]
@@ -443,6 +447,7 @@ model Order {
   @@index([userId, createdAt])
   @@index([emailCampaignId])
   @@index([status, createdAt])
+  @@index([deletedAt])
   @@map("orders")
 }
 

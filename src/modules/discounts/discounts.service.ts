@@ -188,6 +188,7 @@ export async function campaignPerformance(campaignIds: string[]) {
       FROM "order_items" oi
       JOIN "orders" o ON o."id" = oi."orderId"
      WHERE oi."discountCampaignId" IN (${Prisma.join(campaignIds)})
+       AND o."deletedAt" IS NULL
        AND o."status" <> 'Cancelled'
        AND o."paymentStatus" NOT IN ('Failed', 'Refunded')
      GROUP BY oi."discountCampaignId"`;

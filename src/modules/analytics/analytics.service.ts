@@ -467,7 +467,7 @@ export async function getAnalyticsSummary(query: {
 
   // 3b. Orders. Sales exclude Cancelled orders and online orders still waiting for their payment (status Pending).
   const periodOrders = await prisma.order.findMany({
-    where: { createdAt: { gte: startDate, lte: endDate } },
+    where: { createdAt: { gte: startDate, lte: endDate }, deletedAt: null },
     select: { id: true, status: true, totalMinor: true, createdAt: true },
   });
   const countedOrders = periodOrders.filter((o) => o.status !== "Cancelled" && o.status !== "Pending");
@@ -476,7 +476,7 @@ export async function getAnalyticsSummary(query: {
   const cancelledCount = periodOrders.filter((o) => o.status === "Cancelled").length;
   // Money given back for these orders (completed refunds only), so net sales can be shown next to sales.
   const refundAgg = await prisma.refund.aggregate({
-    where: { status: "COMPLETED", payment: { order: { createdAt: { gte: startDate, lte: endDate } } } },
+    where: { status: "COMPLETED", payment: { order: { createdAt: { gte: startDate, lte: endDate }, deletedAt: null } } },
     _sum: { amountMinor: true },
   });
   const refundedMinor = refundAgg._sum.amountMinor || 0;
@@ -493,7 +493,7 @@ export async function getAnalyticsSummary(query: {
 
   const soldGroups = await prisma.orderItem.groupBy({
     by: ["productSlug", "productTitle"],
-    where: { order: { createdAt: { gte: startDate, lte: endDate }, status: { notIn: ["Cancelled", "Pending"] } } },
+    where: { order: { createdAt: { gte: startDate, lte: endDate }, deletedAt: null, status: { notIn: ["Cancelled", "Pending"] } } },
     _sum: { quantity: true, lineTotalMinor: true },
   });
   const topSellingProducts = soldGroups

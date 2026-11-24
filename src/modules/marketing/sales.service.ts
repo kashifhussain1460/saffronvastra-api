@@ -25,18 +25,18 @@ export async function salesDashboard(days: number) {
     prisma.$queryRaw<Array<{ orders: bigint; revenue: bigint }>>`
       SELECT COUNT(*) AS orders, COALESCE(SUM("totalMinor"), 0) AS revenue
         FROM "orders"
-       WHERE "createdAt" >= ${since} AND "status" <> 'Cancelled' AND "paymentStatus" NOT IN ('Failed', 'Refunded')`,
+       WHERE "deletedAt" IS NULL AND "createdAt" >= ${since} AND "status" <> 'Cancelled' AND "paymentStatus" NOT IN ('Failed', 'Refunded')`,
     prisma.$queryRaw<Array<{ orders: bigint; units: bigint; revenue: bigint; savings: bigint }>>`
       SELECT COUNT(DISTINCT oi."orderId") AS orders, COALESCE(SUM(oi."quantity"), 0) AS units,
              COALESCE(SUM(oi."lineTotalMinor"), 0) AS revenue, COALESCE(SUM(oi."promotionDiscountMinor"), 0) AS savings
         FROM "order_items" oi JOIN "orders" o ON o."id" = oi."orderId"
-       WHERE oi."discountCampaignId" IS NOT NULL AND o."createdAt" >= ${since}
+       WHERE oi."discountCampaignId" IS NOT NULL AND o."deletedAt" IS NULL AND o."createdAt" >= ${since}
          AND o."status" <> 'Cancelled' AND o."paymentStatus" NOT IN ('Failed', 'Refunded')`,
     prisma.$queryRaw<Array<{ day: Date; revenue: bigint; orders: bigint }>>`
       SELECT date_trunc('day', o."createdAt" AT TIME ZONE 'Asia/Kolkata') AS day,
              COALESCE(SUM(oi."lineTotalMinor"), 0) AS revenue, COUNT(DISTINCT oi."orderId") AS orders
         FROM "order_items" oi JOIN "orders" o ON o."id" = oi."orderId"
-       WHERE oi."discountCampaignId" IS NOT NULL AND o."createdAt" >= ${since}
+       WHERE oi."discountCampaignId" IS NOT NULL AND o."deletedAt" IS NULL AND o."createdAt" >= ${since}
          AND o."status" <> 'Cancelled' AND o."paymentStatus" NOT IN ('Failed', 'Refunded')
        GROUP BY 1 ORDER BY 1`,
     prisma.$queryRaw<Array<{ sent: bigint; opened: bigint; clicked: bigint; unsubscribed: bigint; failed: bigint }>>`
@@ -50,7 +50,7 @@ export async function salesDashboard(days: number) {
     prisma.$queryRaw<Array<{ orders: bigint; revenue: bigint }>>`
       SELECT COUNT(*) AS orders, COALESCE(SUM("totalMinor"), 0) AS revenue
         FROM "orders"
-       WHERE "emailCampaignId" IS NOT NULL AND "createdAt" >= ${since}
+       WHERE "emailCampaignId" IS NOT NULL AND "deletedAt" IS NULL AND "createdAt" >= ${since}
          AND "status" <> 'Cancelled' AND "paymentStatus" NOT IN ('Failed', 'Refunded')`,
   ]);
 

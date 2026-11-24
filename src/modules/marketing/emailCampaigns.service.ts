@@ -132,7 +132,7 @@ async function engagementFor(ids: string[]) {
     prisma.$queryRaw<Array<{ id: string; orders: bigint; revenue: bigint }>>`
       SELECT "emailCampaignId" AS id, COUNT(*) AS orders, COALESCE(SUM("totalMinor"), 0) AS revenue
         FROM "orders"
-       WHERE "emailCampaignId" IN (${Prisma.join(ids)}) AND "status" <> 'Cancelled' AND "paymentStatus" NOT IN ('Failed', 'Refunded')
+       WHERE "emailCampaignId" IN (${Prisma.join(ids)}) AND "deletedAt" IS NULL AND "status" <> 'Cancelled' AND "paymentStatus" NOT IN ('Failed', 'Refunded')
        GROUP BY "emailCampaignId"`,
   ]);
   for (const id of ids) map.set(id, emptyEngagement());
