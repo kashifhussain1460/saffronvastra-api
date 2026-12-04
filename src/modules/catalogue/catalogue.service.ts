@@ -297,7 +297,7 @@ export async function getProductBySlug(slug: string, options: { includeUnpublish
     throw error;
   }
 
-  // Related products from same category
+  // Related products from same category (8 for stronger internal links)
   const related = await prisma.product.findMany({
     where: {
       categoryId: product.categoryId,
@@ -305,7 +305,7 @@ export async function getProductBySlug(slug: string, options: { includeUnpublish
       status: "Active",
       deletedAt: null,
     },
-    take: 4,
+    take: 8,
     include: {
       images: { orderBy: { sortOrder: "asc" } },
       variants: true,
