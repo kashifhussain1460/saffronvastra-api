@@ -280,11 +280,20 @@ export async function getProductBySlug(slug: string, options: { includeUnpublish
     },
   });
 
-  // Draft and Archived products are never visible to the public.
-  // Draft, Archived and deleted products are not public. Staff can still open them to preview or restore.
-  if (!product || (!options.includeUnpublished && (product.status !== "Active" || product.deletedAt))) {
+  // Deleted or completely unknown products always 404.
+  if (!product || product.deletedAt) {
     const error: any = new Error("Product not found");
     error.statusCode = 404;
+    throw error;
+  }
+  // Draft and Archived products exist but are not currently on sale.
+  // Return minimal public data so the page can show "temporarily unavailable" (200) instead of 404,
+  // which Google would treat as permanent removal of a URL that may have been indexed.
+  if (!options.includeUnpublished && product.status !== "Active") {
+    const error: any = new Error("Product temporarily unavailable");
+    error.statusCode = 503;
+    error.slug = product.slug;
+    error.title = product.title;
     throw error;
   }
 

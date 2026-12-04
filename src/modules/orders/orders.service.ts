@@ -193,8 +193,12 @@ export async function calculateQuote(params: QuoteParams, resolved?: { items: Re
   }
   const codFeeMinor = subtotalMinor === 0 || params.paymentProvider === "CASHFREE" ? 0 : toMinor(settings.cod.fee);
 
-  // Tax rules (All bespoke garment prices include GST)
-  const taxMinor = 0;
+  // GST on Indian apparel: 5% for items priced ≤ ₹1,000, 12% above ₹1,000 (charged on top of product price).
+  const GST_THRESHOLD_MINOR = 100000; // ₹1,000 in paise
+  const taxMinor = items.reduce((sum, it) => {
+    const rate = it.unitPriceMinor <= GST_THRESHOLD_MINOR ? 0.05 : 0.12;
+    return sum + Math.round(it.lineTotalMinor * rate);
+  }, 0);
 
   const totalMinor = Math.max(0, subtotalMinor - discountMinor + shippingMinor + codFeeMinor + taxMinor);
 

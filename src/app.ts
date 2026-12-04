@@ -30,6 +30,7 @@ import {
 import { adminOrdersRouter } from "./modules/orders/admin.orders.router.js";
 import { analyticsRouter } from "./modules/analytics/analytics.router.js";
 import { adminAnalyticsRouter } from "./modules/analytics/admin.analytics.router.js";
+import { abandonedCartRouter } from "./modules/cart/abandoned-cart.router.js";
 import { adminCouponsRouter } from "./modules/coupons/coupons.router.js";
 import { publicSettingsRouter, adminSettingsRouter } from "./modules/settings/settings.router.js";
 import { publicJournalRouter, adminArticlesRouter } from "./modules/content/content.router.js";
@@ -257,6 +258,7 @@ apiV1Router.use("/admin/reviews", auditAdminMutations("Review"), adminReviewsRou
 apiV1Router.use("/admin/notifications", adminNotificationsRouter);
 apiV1Router.use("/analytics", analyticsRouter);
 apiV1Router.use("/admin/analytics", adminAnalyticsRouter);
+apiV1Router.use("/admin/abandoned-carts", abandonedCartRouter);
 apiV1Router.use("/admin/orders", auditAdminMutations("Order"), adminPaymentsRouter);
 apiV1Router.use("/admin/requests", auditAdminMutations("OrderRequest"), adminRequestsRouter);
 apiV1Router.use("/admin/orders", adminOrdersRouter);

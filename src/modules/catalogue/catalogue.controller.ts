@@ -170,6 +170,11 @@ export async function handleGetProductBySlug(req: Request, res: Response) {
     product.relatedProducts = await withSalePrices(req, raw.relatedProducts as any[]);
     return res.status(200).json({ status: "success", data: product });
   } catch (error: any) {
+    // A Draft/Archived product that exists: return slim data so the frontend can show a 200
+    // "temporarily unavailable" page instead of 404 (404 tells Google the URL is gone permanently).
+    if (error?.statusCode === 503 && error.slug) {
+      return res.status(200).json({ status: "success", data: { slug: error.slug, title: error.title, status: "Unavailable" } });
+    }
     return sendProductError(res, error, "The request could not be completed.");
   }
 }

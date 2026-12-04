@@ -65,6 +65,7 @@ export type TemplateName =
   | "newsletter-welcome"
   | "newsletter-campaign"
   | "sale-campaign"
+  | "cart-recovery"
   | "test-email";
 
 export const TEMPLATE_NAMES: TemplateName[] = [
@@ -93,6 +94,7 @@ export const TEMPLATE_NAMES: TemplateName[] = [
   "newsletter-welcome",
   "newsletter-campaign",
   "sale-campaign",
+  "cart-recovery",
   "test-email",
 ];
 
@@ -678,6 +680,8 @@ export function renderSample(template: TemplateName, sentBy: string): RenderedEm
       return newsletterCampaignEmail({ subject: "The Velvet Edit has arrived", preheader: "New pieces, hand embroidered in Jaipur.", body: "Our newest velvet jackets are here, each one embroidered by hand.\n\nSee them all at " + siteUrl("/collections/velvet-jackets"), unsubscribeUrl: siteUrl("/newsletter/unsubscribe?token=sample") });
     case "sale-campaign":
       return sampleSaleCampaignEmail();
+    case "cart-recovery":
+      return testEmail({ sentBy });
     case "test-email":
       return testEmail({ sentBy });
   }
