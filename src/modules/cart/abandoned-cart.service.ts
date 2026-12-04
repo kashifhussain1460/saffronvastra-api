@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { prisma } from "../../database/prisma.js";
 import { sendEmail } from "../email/email.service.js";
 import {
@@ -106,7 +107,7 @@ export async function getAbandonedCarts(minIdleHours = ABANDONED_AFTER_HOURS): P
 function generateCouponCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "BACK";
-  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < 8; i++) code += chars[randomInt(chars.length)];
   return code;
 }
 
