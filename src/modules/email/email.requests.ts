@@ -1,5 +1,6 @@
 import { prisma } from "../../database/prisma.js";
-import { siteUrl } from "./email.layout.js";
+import { rupees, siteUrl } from "./email.layout.js";
+import { shopAlertEmail } from "./email.templates.js";
 import { adminRecipients, queueEmail } from "./email.service.js";
 import {
   refundUpdateEmail,
@@ -25,14 +26,56 @@ function contactOf(order: { shippingAddress: unknown; user: { email: string; pro
 const orderPage = (order: { orderNumber: string; userId: string | null }) =>
   order.userId ? siteUrl(`/account/orders/${order.orderNumber}`) : siteUrl(`/order-confirmation?order=${encodeURIComponent(order.orderNumber)}`);
 
+const loadRefund = (refundId: string) =>
+  prisma.refund.findUnique({
+    where: { id: refundId },
+    include: { payment: { include: { order: { include: { user: { select: { email: true, profile: { select: { displayName: true } } } } } } } } },
+  });
+
+const REFUND_LABELS: Record<string, string> = { PENDING: "Refund started", COMPLETED: "Refund completed", FAILED: "Refund failed" };
+
+// Tells the shop inbox about a refund: started (sent to the payment provider), completed or failed.
+async function sendShopRefundAlert(refund: NonNullable<Awaited<ReturnType<typeof loadRefund>>>) {
+  const order = refund.payment.order;
+  const { recipient, name } = contactOf(order);
+  const label = REFUND_LABELS[refund.status] || `Refund ${refund.status.toLowerCase()}`;
+  const rows: Array<[string, string]> = [
+    ["Order", order.orderNumber],
+    ["Customer", name],
+    ["Email", recipient || "not given"],
+    ["Refund amount", rupees(refund.amountMinor)],
+    ["Method", refund.method === "GATEWAY" ? "Payment provider (Cashfree)" : "Manual transfer"],
+    ["Status", refund.status],
+  ];
+  if (refund.manualReference) rows.push(["Reference", refund.manualReference]);
+  if (refund.failureReason) rows.push(["Reason", refund.failureReason]);
+  const message = shopAlertEmail({
+    title: `Order ${order.orderNumber}: ${label}`,
+    summary: `${label} for order ${order.orderNumber}: ${rupees(refund.amountMinor)}.`,
+    rows,
+    adminUrl: siteUrl(`/admin/orders/${order.orderNumber}`),
+  });
+  for (const to of await adminRecipients()) queueEmail({ to, template: "admin-order-update", message, relatedId: order.orderNumber });
+}
+
+// Shop alert for a refund in its current state (used where the customer gets no refund email: started, or rejected outright).
+export function queueShopRefundAlert(refundId: string) {
+  background((async () => {
+    try {
+      const refund = await loadRefund(refundId);
+      if (refund) await sendShopRefundAlert(refund);
+    } catch (error: any) {
+      console.error(`[email] shop alert for refund ${refundId} failed:`, error?.message);
+    }
+  })());
+}
+
 export function queueRefundEmail(refundId: string) {
   background((async () => {
     try {
-      const refund = await prisma.refund.findUnique({
-        where: { id: refundId },
-        include: { payment: { include: { order: { include: { user: { select: { email: true, profile: { select: { displayName: true } } } } } } } } },
-      });
+      const refund = await loadRefund(refundId);
       if (!refund || (refund.status !== "COMPLETED" && refund.status !== "FAILED")) return;
+      await sendShopRefundAlert(refund);
       const order = refund.payment.order;
       const { recipient, name } = contactOf(order);
       queueEmail({
@@ -99,10 +142,31 @@ export function queueRequestEmail(requestId: string, kind: RequestEmailKind) {
         queueEmail({ to: recipient, template: "request-received", message: requestReceivedEmail(data), relatedId: request.requestNumber });
         const alert = requestAdminAlertEmail({ ...data, adminUrl: siteUrl("/admin/returns"), customerEmail });
         for (const to of await adminRecipients()) queueEmail({ to, template: "request-admin-alert", message: alert, relatedId: request.requestNumber });
-      } else if (kind === "approved" || kind === "rejected") {
-        queueEmail({ to: recipient, template: kind === "approved" ? "request-approved" : "request-rejected", message: requestDecisionEmail({ ...data, approved: kind === "approved" }), relatedId: request.requestNumber });
       } else {
-        queueEmail({ to: recipient, template: "request-completed", message: requestCompletedEmail({ ...data, refundMinor }), relatedId: request.requestNumber });
+        if (kind === "approved" || kind === "rejected") {
+          queueEmail({ to: recipient, template: kind === "approved" ? "request-approved" : "request-rejected", message: requestDecisionEmail({ ...data, approved: kind === "approved" }), relatedId: request.requestNumber });
+        } else {
+          queueEmail({ to: recipient, template: "request-completed", message: requestCompletedEmail({ ...data, refundMinor }), relatedId: request.requestNumber });
+        }
+        // the shop inbox hears about every decision and completion too
+        const typeLabel = String(request.type || "Request").toLowerCase();
+        const label = `${typeLabel.charAt(0).toUpperCase()}${typeLabel.slice(1)} request ${kind}`;
+        const rows: Array<[string, string]> = [
+          ["Request", request.requestNumber],
+          ["Order", data.orderNumber],
+          ["Customer", data.customerName],
+          ["Email", customerEmail || "not given"],
+          ["Items", data.items.map((i) => `${i.title}${i.detail ? ` (${i.detail})` : ""} x${i.quantity}`).join("; ")],
+        ];
+        if (data.decisionNote) rows.push(["Note", data.decisionNote]);
+        if (kind === "completed" && refundMinor > 0) rows.push(["Refunded", rupees(refundMinor)]);
+        const message = shopAlertEmail({
+          title: `Order ${data.orderNumber}: ${label}`,
+          summary: `${label} (${request.requestNumber}) for order ${data.orderNumber}. The customer has been emailed.`,
+          rows,
+          adminUrl: siteUrl("/admin/returns"),
+        });
+        for (const to of await adminRecipients()) queueEmail({ to, template: "admin-order-update", message, relatedId: request.requestNumber });
       }
     } catch (error: any) {
       console.error(`[email] request ${requestId} (${kind}) failed:`, error?.message);

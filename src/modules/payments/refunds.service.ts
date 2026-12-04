@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { prisma } from "../../database/prisma.js";
 import { auditSystem } from "../../common/audit.js";
 import { AppError, badRequest, conflictError, notFound } from "../../common/errors.js";
-import { queueRefundEmail } from "../email/email.requests.js";
+import { queueRefundEmail, queueShopRefundAlert } from "../email/email.requests.js";
 import { notifyOrderEvent } from "../notifications/notify.js";
 import * as cf from "./cashfree.client.js";
 
@@ -119,14 +119,19 @@ export async function initiateRefund(input: InitiateRefundInput) {
     );
     await applyRefundResult(refund.id, result);
     await auditSystem({ action: "REFUND_SENT_TO_GATEWAY", entityType: "Refund", entityId: refund.id, details: { orderId: refund.payment.orderId, amountMinor: refund.amountMinor, actorUserId: input.actorUserId, providerStatus: result.refund_status } });
+    // still waiting for Cashfree: tell the shop it has started (completed / failed alerts come from applyRefundResult)
+    const current = await prisma.refund.findUnique({ where: { id: refund.id }, select: { status: true } });
+    if (current?.status === "PENDING") queueShopRefundAlert(refund.id);
   } catch (error: any) {
     if (error instanceof cf.CashfreeError && error.unknownOutcome) {
       // We do not know if Cashfree acted. Keep it pending: the background check asks Cashfree and settles it.
       await auditSystem({ action: "REFUND_OUTCOME_UNKNOWN", entityType: "Refund", entityId: refund.id, status: "failure", details: { code: error.code } });
+      queueShopRefundAlert(refund.id);
       throw new AppError(502, "REFUND_PENDING_CHECK", "The payment provider did not answer. The refund is marked pending and will be checked automatically; do not retry it.");
     }
     await prisma.refund.update({ where: { id: refund.id }, data: { status: "FAILED", failureReason: String(error?.message || "rejected").slice(0, 200), processedAt: new Date() } });
     await auditSystem({ action: "REFUND_REJECTED_BY_GATEWAY", entityType: "Refund", entityId: refund.id, status: "failure", details: { code: error?.code, message: error?.message } });
+    queueShopRefundAlert(refund.id);
     throw new AppError(502, "REFUND_REJECTED", `The payment provider did not accept the refund: ${String(error?.message || "unknown reason")}`);
   }
   return prisma.refund.findUniqueOrThrow({ where: { id: refund.id } });

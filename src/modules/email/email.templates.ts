@@ -58,6 +58,7 @@ export type TemplateName =
   | "request-completed"
   | "request-admin-alert"
   | "admin-new-order"
+  | "admin-order-update"
   | "contact-received"
   | "contact-admin"
   | "contact-reply"
@@ -85,6 +86,7 @@ export const TEMPLATE_NAMES: TemplateName[] = [
   "request-completed",
   "request-admin-alert",
   "admin-new-order",
+  "admin-order-update",
   "contact-received",
   "contact-admin",
   "contact-reply",
@@ -420,6 +422,30 @@ export function adminNewOrderEmail(d: OrderEmailData & { customerEmail?: string 
   };
 }
 
+// One short alert to the shop inbox for anything that happens to an order after it is placed: a status change,
+// a payment result, a refund or a return / exchange / cancellation decision.
+export interface ShopAlertData {
+  title: string;
+  summary: string;
+  rows: Array<[string, string]>;
+  adminUrl: string;
+}
+
+export function shopAlertEmail(d: ShopAlertData): RenderedEmail {
+  return {
+    subject: d.title,
+    html: layout({
+      preheader: d.summary,
+      body:
+        heading(escapeHtml(d.title)) +
+        paragraph(escapeHtml(d.summary)) +
+        keyValueRows(d.rows.map(([k, v]) => [k, escapeHtml(v)] as [string, string])) +
+        button("Open in admin", d.adminUrl),
+    }),
+    text: textLayout([d.title, d.summary, ...d.rows.map(([k, v]) => `${k}: ${v}`), `Open in admin: ${d.adminUrl}`]),
+  };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Contact and newsletter
 // ---------------------------------------------------------------------------------------------
@@ -633,6 +659,13 @@ export function renderSample(template: TemplateName, sentBy: string): RenderedEm
       return requestAdminAlertEmail({ ...sampleRequest(), adminUrl: siteUrl("/admin/returns"), customerEmail: "asha@example.com" });
     case "admin-new-order":
       return adminNewOrderEmail({ ...order, customerEmail: "asha@example.com", adminUrl: siteUrl("/admin/orders/ST00000") });
+    case "admin-order-update":
+      return shopAlertEmail({
+        title: "Order ST00000: Shipped",
+        summary: "The status of order ST00000 changed from Ready to Ship to Shipped.",
+        rows: [["Order", "ST00000"], ["Customer", "Asha Verma"], ["Email", "asha@example.com"], ["Total", rupees(549900)], ["Status", "Shipped"]],
+        adminUrl: siteUrl("/admin/orders/ST00000"),
+      });
     case "contact-received":
       return contactReceivedEmail({ name: "Asha Verma", subject: "Order production status & tracking", message: "Could you tell me when my order will be ready?", orderNumber: "ST00000" });
     case "contact-admin":

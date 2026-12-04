@@ -10,7 +10,9 @@ import {
   orderReadyEmail,
   orderShippedEmail,
   paymentReceivedEmail,
+  shopAlertEmail,
 } from "./email.templates.js";
+import { rupees } from "./email.layout.js";
 import { adminRecipients, queueEmail } from "./email.service.js";
 import { paymentFailedEmail } from "./email.templates.extra.js";
 import { background } from "../../common/background.js";
@@ -76,12 +78,77 @@ const CUSTOMER_TEMPLATES: Partial<Record<TemplateName, (d: OrderEmailData) => Re
   "payment-received": paymentReceivedEmail,
 };
 
-// Email the customer about their order. Never throws and never delays the caller.
+// What the shop alert calls each customer order email. The order confirmation is left out: the shop already gets
+// the separate new-order email for it.
+const SHOP_ALERT_LABELS: Partial<Record<TemplateName, string>> = {
+  "order-ready": "Ready to ship",
+  "order-shipped": "Shipped",
+  "order-delivered": "Delivered",
+  "order-cancelled": "Cancelled",
+  "payment-received": "Payment received",
+  "payment-failed": "Payment not confirmed",
+};
+
+function shopOrderRows(data: OrderEmailData, recipient: string | null): Array<[string, string]> {
+  const address = (data.shippingAddress || {}) as any;
+  const rows: Array<[string, string]> = [
+    ["Order", data.orderNumber],
+    ["Customer", data.customerName],
+    ["Email", recipient || "not given"],
+  ];
+  if (address.phone) rows.push(["Phone", String(address.phone)]);
+  rows.push(["Total", rupees(data.totalMinor)], ["Payment", `${data.paymentMethodLabel} (${data.paymentStatus})`]);
+  return rows;
+}
+
+async function sendShopOrderAlert(order: LoadedOrder, label: string, summary: string, extra: Array<[string, string]> = []) {
+  const { data, recipient } = orderEmailData(order);
+  const message = shopAlertEmail({
+    title: `Order ${order.orderNumber}: ${label}`,
+    summary,
+    rows: [...shopOrderRows(data, recipient), ...extra],
+    adminUrl: siteUrl(`/admin/orders/${order.orderNumber}`),
+  });
+  for (const to of await adminRecipients()) {
+    queueEmail({ to, template: "admin-order-update", message, relatedId: order.orderNumber });
+  }
+}
+
+// Tell the shop about an order status change that sends the customer no email of its own (for example
+// Processing, Shipped without tracking, Returned). Never throws and never delays the caller.
+export function queueShopOrderStatusAlert(orderId: string, oldStatus: string, newStatus: string, statusNote?: string | null) {
+  background((async () => {
+    try {
+      const order = await loadOrder(orderId);
+      if (!order) return;
+      await sendShopOrderAlert(
+        order,
+        newStatus,
+        `The status of order ${order.orderNumber} changed from ${oldStatus} to ${newStatus}.`,
+        statusNote ? [["Note", statusNote]] : []
+      );
+    } catch (error: any) {
+      console.error(`[email] shop status alert for order ${orderId} failed:`, error?.message);
+    }
+  })());
+}
+
+// Email the customer about their order, and tell the shop. Never throws and never delays the caller.
 export function queueOrderEmail(orderId: string, template: TemplateName) {
   background((async () => {
     try {
       const order = await loadOrder(orderId);
       if (!order) return;
+      const label = SHOP_ALERT_LABELS[template];
+      if (label) {
+        const shipment = order.shipments[0];
+        const extra: Array<[string, string]> = [];
+        if (template === "order-shipped" && shipment) {
+          if (shipment.carrier) extra.push(["Carrier", shipment.carrier]);
+          if (shipment.trackingNumber) extra.push(["Tracking", shipment.trackingNumber]);
+        }
+        await sendShopOrderAlert(order, label, `Order ${order.orderNumber}: ${label.toLowerCase()}. The customer has been emailed.`, extra);
+      }
       const { data, recipient } = orderEmailData(order);
       if (template === "payment-failed") {
         // the order page needs a signed-in customer; this page also works for guests (their browser holds the guest id)

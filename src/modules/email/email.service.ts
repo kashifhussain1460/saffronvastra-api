@@ -188,8 +188,16 @@ export async function resendStoredEmail(id: string) {
   }
 }
 
-// Who gets store alerts: the configured address list, or else every administrator account.
+// The shop's own inbox. It receives every store alert (new orders, status changes, payments, refunds, returns and
+// contact messages) whatever else is configured, so no alert depends on a setting being filled in.
+export const SHOP_INBOX = "info@saffronvastra.com";
+
+// Who gets store alerts: the shop inbox, plus the configured address list, or else every administrator account.
 export async function adminRecipients(): Promise<string[]> {
+  return [...new Set([SHOP_INBOX, ...(await extraAdminRecipients()).map((e) => e.toLowerCase())])];
+}
+
+async function extraAdminRecipients(): Promise<string[]> {
   // An address saved in the admin settings wins over the environment value.
   const configured = await configuredAdminEmail();
   if (configured && EMAIL_PATTERN.test(configured)) return [configured];

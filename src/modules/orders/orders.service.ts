@@ -1,4 +1,4 @@
-import { queueAdminNewOrderEmail, queueOrderEmail } from "../email/email.orders.js";
+import { queueAdminNewOrderEmail, queueOrderEmail, queueShopOrderStatusAlert } from "../email/email.orders.js";
 import { notifyAdminsNewOrder, notifyOrderEvent, type OrderEvent } from "../notifications/notify.js";
 import { prisma } from "../../database/prisma.js";
 import { generateUUID, hashToken } from "../../common/crypto.utils.js";
@@ -1099,7 +1099,8 @@ export async function updateOrderStatus(
     Cancelled: "order-cancelled",
   };
   if (newStatus === "Cancelled") background(closeOnlinePayments(order.id));
-  if (emailForStatus[newStatus]) queueOrderEmail(order.id, emailForStatus[newStatus]);
+  if (emailForStatus[newStatus]) queueOrderEmail(order.id, emailForStatus[newStatus]); // also alerts the shop
+  else queueShopOrderStatusAlert(order.id, oldStatus, newStatus, note);
   const eventForStatus: Record<string, OrderEvent> = { "Ready to Ship": "ready", Delivered: "delivered", Cancelled: "cancelled" };
   if (eventForStatus[newStatus]) notifyOrderEvent(order.id, eventForStatus[newStatus]);
 

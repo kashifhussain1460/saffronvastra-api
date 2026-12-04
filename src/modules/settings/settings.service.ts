@@ -71,7 +71,7 @@ export const DEFAULT_SETTINGS = {
   store: {
     name: "Saffron Vastra",
     supportEmail: "support@saffronvastra.com",
-    supportPhone: "+91 82093 43979",
+    supportPhone: "+91 92521 29396",
     address: "S-34 / M-27, Noor Building, Mirza Ismail (M.I.) Road, Jaipur, Rajasthan 302001, India",
   },
   announcement: { enabled: true, text: "Complimentary shipping across India on orders above ₹5,000", link: "" },
