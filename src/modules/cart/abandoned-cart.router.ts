@@ -12,7 +12,8 @@ abandonedCartRouter.use(requireAdmin);
  */
 abandonedCartRouter.get("/", async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const minIdleHours = req.query.minIdleHours ? Number(req.query.minIdleHours) : 2;
+    const raw = Number(req.query.minIdleHours);
+    const minIdleHours = Number.isFinite(raw) && raw >= 1 ? raw : 2;
     const carts = await getAbandonedCarts(minIdleHours);
     res.status(200).json({ status: "success", data: carts, total: carts.length });
   } catch (err: any) {
@@ -32,8 +33,9 @@ abandonedCartRouter.post("/:cartId/recover", async (req: AuthenticatedRequest, r
     const { discountPercent, existingCouponCode, sendCoupon = true } = req.body ?? {};
 
     const result = await sendCartRecoveryEmail(cartId, {
-      discountPercent: sendCoupon ? (discountPercent ?? 10) : undefined,
-      existingCouponCode: sendCoupon ? existingCouponCode : undefined,
+      sendCoupon: !!sendCoupon,
+      discountPercent: typeof discountPercent === "number" ? discountPercent : undefined,
+      existingCouponCode: typeof existingCouponCode === "string" ? existingCouponCode : undefined,
     });
 
     if (!result.success) {

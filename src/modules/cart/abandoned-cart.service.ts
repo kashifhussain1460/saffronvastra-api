@@ -40,7 +40,8 @@ export interface AbandonedCart {
 }
 
 export async function getAbandonedCarts(minIdleHours = ABANDONED_AFTER_HOURS): Promise<AbandonedCart[]> {
-  const cutoff = new Date(Date.now() - minIdleHours * 60 * 60 * 1000);
+  const hours = Math.max(1, Math.floor(minIdleHours));
+  const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000);
 
   const carts = await prisma.cart.findMany({
     where: {
@@ -73,6 +74,21 @@ export async function getAbandonedCarts(minIdleHours = ABANDONED_AFTER_HOURS): P
     take: 200,
   });
 
+  const cartIds = carts.map((c) => c.id);
+  const recoveryEmails = cartIds.length
+    ? await prisma.emailMessage.findMany({
+        where: { template: "cart-recovery", relatedId: { in: cartIds }, status: "Sent" },
+        select: { relatedId: true, sentAt: true },
+        orderBy: { sentAt: "desc" },
+      })
+    : [];
+  const lastSentByCart = new Map<string, Date>();
+  for (const e of recoveryEmails) {
+    if (e.relatedId && e.sentAt && !lastSentByCart.has(e.relatedId)) {
+      lastSentByCart.set(e.relatedId, e.sentAt);
+    }
+  }
+
   return carts
     .filter((c: any) => c.user && c.items.length > 0)
     .map((c: any) => {
@@ -82,6 +98,7 @@ export async function getAbandonedCarts(minIdleHours = ABANDONED_AFTER_HOURS): P
       );
       const idleMs = Date.now() - new Date(c.updatedAt).getTime();
       const idleHours = Math.floor(idleMs / (1000 * 60 * 60));
+      const sent = lastSentByCart.get(c.id);
       return {
         cartId: c.id,
         userId: c.userId!,
@@ -91,7 +108,7 @@ export async function getAbandonedCarts(minIdleHours = ABANDONED_AFTER_HOURS): P
         itemCount: c.items.reduce((s: number, it: any) => s + it.quantity, 0),
         idleHours,
         updatedAt: new Date(c.updatedAt).toISOString(),
-        recoverySentAt: null,
+        recoverySentAt: sent ? sent.toISOString() : null,
         items: c.items.map((it: any) => ({
           productTitle: it.variant.product.title,
           variantSize: it.variant.size ?? null,
@@ -117,9 +134,11 @@ export interface SendRecoveryResult {
   error?: string;
 }
 
+const RECOVERY_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 h between recovery emails per cart
+
 export async function sendCartRecoveryEmail(
   cartId: string,
-  opts: { discountPercent?: number; existingCouponCode?: string }
+  opts: { sendCoupon?: boolean; discountPercent?: number; existingCouponCode?: string }
 ): Promise<SendRecoveryResult> {
   const cart = await prisma.cart.findFirst({
     where: { id: cartId, status: "ACTIVE", userId: { not: null } },
@@ -144,29 +163,56 @@ export async function sendCartRecoveryEmail(
   });
 
   if (!cart || !cart.user) {
-    return { success: false, error: "Cart not found or not associated with a user." };
+    return { success: false, error: "Cart not found or already converted." };
   }
 
-  let couponCode: string | undefined;
-  const discountPercent = opts.discountPercent ?? 10;
+  if (!cart.items.length) {
+    return { success: false, error: "Cart has no items." };
+  }
 
-  if (opts.existingCouponCode) {
-    couponCode = opts.existingCouponCode.toUpperCase().trim();
-  } else {
-    // Create a single-use coupon automatically
-    couponCode = generateCouponCode();
-    const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 h
-    await prisma.coupon.create({
-      data: {
-        code: couponCode,
-        type: "PERCENTAGE",
-        value: discountPercent,
-        maxRedemptions: 1,
-        endsAt: expiresAt,
-        description: `Cart recovery – auto-generated for ${cart.user.email}`,
-        status: "Active",
-      },
-    });
+  // Respect email suppressions (unsubscribed, bounced, etc.)
+  const suppressed = await prisma.emailSuppression.findUnique({
+    where: { email: cart.user.email.toLowerCase() },
+  });
+  if (suppressed) {
+    return { success: false, error: `Email suppressed (${suppressed.reason.toLowerCase()}). Cannot send.` };
+  }
+
+  // Prevent spamming: check for a recent recovery email on this cart
+  const recentSend = await prisma.emailMessage.findFirst({
+    where: {
+      template: "cart-recovery",
+      relatedId: cartId,
+      status: "Sent",
+      sentAt: { gt: new Date(Date.now() - RECOVERY_COOLDOWN_MS) },
+    },
+  });
+  if (recentSend) {
+    return { success: false, error: "A recovery email was sent for this cart in the last 24 hours." };
+  }
+
+  const sendCoupon = opts.sendCoupon !== false;
+  let couponCode: string | undefined;
+  const discountPercent = Math.min(50, Math.max(1, Math.floor(opts.discountPercent ?? 10)));
+
+  if (sendCoupon) {
+    if (opts.existingCouponCode) {
+      couponCode = opts.existingCouponCode.toUpperCase().trim();
+    } else {
+      couponCode = generateCouponCode();
+      const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 h
+      await prisma.coupon.create({
+        data: {
+          code: couponCode,
+          type: "PERCENTAGE",
+          value: discountPercent,
+          maxRedemptions: 1,
+          endsAt: expiresAt,
+          description: `Cart recovery – auto-generated for ${cart.user.email}`,
+          status: "Active",
+        },
+      });
+    }
   }
 
   const name = cart.user.profile?.displayName ?? cart.user.email.split("@")[0];
@@ -214,8 +260,16 @@ export async function sendCartRecoveryEmail(
 
   const checkoutUrl = siteUrl("/checkout");
 
+  const preheader = couponCode
+    ? `${escapeHtml(name)}, you left something behind — come back and get ${discountPercent}% off!`
+    : `${escapeHtml(name)}, you left something behind — your cart is waiting!`;
+
+  const footerNote = couponCode
+    ? `<span style="font-size:13px;color:${BRAND.muted};">Offer valid for 72 hours. Coupon can only be used once.</span>`
+    : `<span style="font-size:13px;color:${BRAND.muted};">Your items are reserved for a limited time.</span>`;
+
   const html = layout({
-    preheader: `${escapeHtml(name)}, you left something behind — come back and get ${discountPercent}% off!`,
+    preheader,
     body: [
       heading(`Your cart is waiting, ${escapeHtml(name)} 🛍️`),
       paragraph(`You left some beautiful pieces in your Saffron Vastra cart. We've saved them for you — come back and complete your order.`),
@@ -223,7 +277,7 @@ export async function sendCartRecoveryEmail(
       itemsTable,
       couponBlock,
       button("Complete Your Order", checkoutUrl),
-      paragraph(`<span style="font-size:13px;color:${BRAND.muted};">Offer valid for 72 hours. Coupon can only be used once.</span>`),
+      paragraph(footerNote),
     ].join(""),
   });
 
@@ -250,7 +304,13 @@ export async function sendCartRecoveryEmail(
   await sendEmail({
     to: cart.user.email,
     template: "cart-recovery",
-    message: { subject: `Your cart is waiting — ${discountPercent}% off inside`, html, text },
+    message: {
+      subject: couponCode
+        ? `Your cart is waiting — ${discountPercent}% off inside`
+        : "Your cart is waiting — complete your order",
+      html,
+      text,
+    },
     relatedId: cartId,
   });
 
