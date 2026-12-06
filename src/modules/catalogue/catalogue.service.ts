@@ -215,11 +215,14 @@ export async function getProducts(params: ProductFilterParams) {
     ];
   }
 
-  // A lower display order is listed first; products with equal order stay newest first.
-  let orderBy: any = [{ displayOrder: "asc" }, { createdAt: "desc" }];
+  // The newest product is always listed first, everywhere this default is used (storefront
+  // listings and the admin product table alike); displayOrder is only a tiebreaker for the rare
+  // case of two products created at the exact same instant.
+  let orderBy: any = [{ createdAt: "desc" }, { displayOrder: "asc" }];
   if (params.sort === "price-asc") orderBy = { basePriceMinor: "asc" };
   if (params.sort === "price-desc") orderBy = { basePriceMinor: "desc" };
   if (params.sort === "featured") orderBy = [{ isFeatured: "desc" }, { createdAt: "desc" }];
+  if (params.sort === "newest") orderBy = { createdAt: "desc" };
 
   const [total, products] = await Promise.all([
     prisma.product.count({ where }),
