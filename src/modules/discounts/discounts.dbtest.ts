@@ -160,6 +160,10 @@ describe("sales: cart, checkout and order snapshot", () => {
     assert.equal(quote.subtotalMinor, 750000 * 2 + 400000);
     assert.equal(quote.promotionSavingsMinor, 500000);
     assert.equal(quote.discountMinor, 40000, "10% of the ₹4,000 item that is not on sale");
+    // GST per piece after the code: sale line 2 x ₹7,500 at 18% = ₹2,700; plain line ₹4,000 - ₹400 = ₹3,600 at 18% = ₹648.
+    assert.deepEqual(quote.lineTaxesMinor.slice().sort((a: number, b: number) => a - b), [64800, 270000]);
+    assert.equal(quote.taxMinor, 334800);
+    assert.equal(quote.totalMinor, 1900000 - 40000 + 334800 + quote.shippingMinor);
   });
 
   it("refuses a promo code when every item is on a sale that does not allow one", async () => {
@@ -184,6 +188,9 @@ describe("sales: cart, checkout and order snapshot", () => {
     const order = await prisma.order.findUniqueOrThrow({ where: { id: placed.payload.data.order.id }, include: { items: true } });
     assert.equal(order.subtotalMinor, 1900000);
     assert.equal(order.promotionDiscountMinor, 500000);
+    // Each line keeps its own GST and the lines add up to the order's GST (18%: both pieces are above ₹2,500).
+    assert.equal(order.taxMinor, 342000);
+    assert.equal(order.items.reduce((sum, i) => sum + i.taxMinor, 0), order.taxMinor);
     const saleLine = order.items.find((i) => i.productVariantId === product.variants[0].id)!;
     assert.deepEqual(
       [saleLine.unitPriceMinor, saleLine.originalUnitPriceMinor, saleLine.promotionDiscountMinor, saleLine.discountCampaignId, saleLine.discountCampaignName],

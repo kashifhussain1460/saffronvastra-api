@@ -34,6 +34,35 @@ export interface CouponEvaluationContext {
   now?: Date;
 }
 
+type CouponItem = NonNullable<CouponEvaluationContext["items"]>[number];
+
+/** The product word a product- or category-specific coupon is limited to, or null for an order-wide coupon. */
+function couponProductKeyword(coupon: CouponRow): string | null {
+  const tagMatch = (coupon.description || "").match(/\[(?:product|category):([a-z0-9_-]+)\]/i);
+  if (tagMatch) return tagMatch[1].toLowerCase();
+  if (coupon.code === "SUZANI20" || coupon.code === "SUZANI10") return "suzani";
+  if (coupon.code === "JACKET10" || coupon.code === "JACKET15") return "jacket";
+  if (coupon.code === "KIMONO15" || coupon.code === "KIMONO10") return "kimono";
+  return null;
+}
+
+function itemMatches(keyword: string, it: CouponItem) {
+  const title = (it.product?.title || "").toLowerCase();
+  const slug = (it.product?.slug || "").toLowerCase();
+  const catSlug = (it.product?.category?.slug || "").toLowerCase();
+  const catName = (it.product?.category?.name || "").toLowerCase();
+  return title.includes(keyword) || slug.includes(keyword) || catSlug.includes(keyword) || catName.includes(keyword);
+}
+
+/**
+ * The lines a coupon's discount is worked out on: the lines its product/category tag matches, or every line for an
+ * order-wide coupon. Checkout shares the discount over exactly these lines before working out GST.
+ */
+export function couponTargetItems<T extends CouponItem>(coupon: CouponRow, items: T[]): T[] {
+  const keyword = couponProductKeyword(coupon);
+  return keyword ? items.filter((it) => itemMatches(keyword, it)) : items;
+}
+
 /**
  * Decides whether a coupon can be used on an order of this size, and how much it takes off.
  * Supports:
@@ -77,31 +106,10 @@ export function evaluateCoupon(
   }
 
   // 2. Check for Product / Category-specific restriction
-  let productKeyword: string | null = null;
-  const tagMatch = desc.match(/\[(?:product|category):([a-z0-9_-]+)\]/i);
-  if (tagMatch) {
-    productKeyword = tagMatch[1].toLowerCase();
-  } else if (coupon.code === "SUZANI20" || coupon.code === "SUZANI10") {
-    productKeyword = "suzani";
-  } else if (coupon.code === "JACKET10" || coupon.code === "JACKET15") {
-    productKeyword = "jacket";
-  } else if (coupon.code === "KIMONO15" || coupon.code === "KIMONO10") {
-    productKeyword = "kimono";
-  }
+  const productKeyword = couponProductKeyword(coupon);
 
   if (productKeyword && ctx.items && ctx.items.length > 0) {
-    const matchingItems = ctx.items.filter((it) => {
-      const title = (it.product?.title || "").toLowerCase();
-      const slug = (it.product?.slug || "").toLowerCase();
-      const catSlug = (it.product?.category?.slug || "").toLowerCase();
-      const catName = (it.product?.category?.name || "").toLowerCase();
-      return (
-        title.includes(productKeyword!) ||
-        slug.includes(productKeyword!) ||
-        catSlug.includes(productKeyword!) ||
-        catName.includes(productKeyword!)
-      );
-    });
+    const matchingItems = couponTargetItems(coupon, ctx.items);
 
     if (matchingItems.length === 0) {
       const readableTarget =

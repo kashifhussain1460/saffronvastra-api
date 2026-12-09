@@ -2,7 +2,8 @@ import { queueAdminNewOrderEmail, queueOrderEmail, queueShopOrderStatusAlert } f
 import { notifyAdminsNewOrder, notifyOrderEvent, type OrderEvent } from "../notifications/notify.js";
 import { prisma } from "../../database/prisma.js";
 import { generateUUID, hashToken } from "../../common/crypto.utils.js";
-import { couponError, evaluateCoupon } from "../coupons/coupons.service.js";
+import { couponError, couponTargetItems, evaluateCoupon } from "../coupons/coupons.service.js";
+import { orderLinesGst } from "../tax/gst.js";
 import { getSettings, toMinor } from "../settings/settings.service.js";
 import { isDeliveryChargesEnabled } from "../../config/env.js";
 import { CartOwner, getActiveCart } from "../cart/cart.service.js";
@@ -157,6 +158,8 @@ export async function calculateQuote(params: QuoteParams, resolved?: { items: Re
 
   let discountMinor = 0;
   let appliedCoupon: any = null;
+  // The lines the promo-code discount was worked out on (for sharing it out before GST).
+  let discountedItems: ResolvedLineItem[] = [];
 
   if (params.couponCode && params.couponCode.trim()) {
     const cleanCode = params.couponCode.trim().toUpperCase();
@@ -167,6 +170,7 @@ export async function calculateQuote(params: QuoteParams, resolved?: { items: Re
     }
     // Throws a 400 with a plain message when the code cannot be used on this order.
     discountMinor = evaluateCoupon(coupon, couponSubtotalMinor, { items: couponItems, owner: params.owner });
+    discountedItems = couponTargetItems(coupon!, couponItems);
     appliedCoupon = {
       code: coupon!.code,
       type: coupon!.type,
@@ -193,12 +197,16 @@ export async function calculateQuote(params: QuoteParams, resolved?: { items: Re
   }
   const codFeeMinor = subtotalMinor === 0 || params.paymentProvider === "CASHFREE" ? 0 : toMinor(settings.cod.fee);
 
-  // GST on Indian apparel: 5% for items priced ≤ ₹1,000, 12% above ₹1,000 (charged on top of product price).
-  const GST_THRESHOLD_MINOR = 100000; // ₹1,000 in paise
-  const taxMinor = items.reduce((sum, it) => {
-    const rate = it.unitPriceMinor <= GST_THRESHOLD_MINOR ? 0.05 : 0.12;
-    return sum + Math.round(it.lineTotalMinor * rate);
-  }, 0);
+  // GST, added on top of the shop prices (tax/gst.ts): the promo-code discount is shared over the lines it applied to,
+  // then each line is taxed per piece on what is left: 5% up to ₹2,500 per piece, 18% above (from 22 Sep 2025).
+  // Shipping and the COD fee are not taxed here; both are ₹0 in the store settings. Tax them if they are ever charged.
+  const discountedSet = new Set(discountedItems);
+  const gstLines = orderLinesGst(
+    items.map((it) => ({ lineTotalMinor: it.lineTotalMinor, quantity: it.quantity, discounted: discountedSet.has(it) })),
+    discountMinor
+  );
+  const lineTaxesMinor = gstLines.map((l) => l.gstMinor);
+  const taxMinor = lineTaxesMinor.reduce((sum, t) => sum + t, 0);
 
   const totalMinor = Math.max(0, subtotalMinor - discountMinor + shippingMinor + codFeeMinor + taxMinor);
 
@@ -215,6 +223,8 @@ export async function calculateQuote(params: QuoteParams, resolved?: { items: Re
     onlineEnabled: cashfreeConfigured(),
     paymentProvider: params.paymentProvider || "COD",
     taxMinor,
+    /** GST per line, in the same order as the items. */
+    lineTaxesMinor,
     totalMinor,
     freeShippingThresholdMinor,
     itemsCount: items.reduce((sum, item) => sum + item.quantity, 0),
@@ -396,7 +406,7 @@ export async function placeOrder(
 
       // 5.2 Create Order Items (Immutable Snapshots) concurrently
       const createdItems = await Promise.all(
-        items.map((item) =>
+        items.map((item, index) =>
           tx.orderItem.create({
             data: {
               orderId: order.id,
@@ -409,7 +419,7 @@ export async function placeOrder(
               colour: item.variant.colourName,
               quantity: item.quantity,
               unitPriceMinor: item.unitPriceMinor,
-              taxMinor: 0,
+              taxMinor: quote.lineTaxesMinor[index] ?? 0,
               lineTotalMinor: item.lineTotalMinor,
               originalUnitPriceMinor: item.originalUnitPriceMinor,
               promotionDiscountMinor: item.promotionDiscountMinor,

@@ -228,7 +228,7 @@ function totalsFor(d: OrderEmailData) {
   const rows: Array<[string, string, boolean?]> = [["Items", rupees(d.subtotalMinor)]];
   if (d.discountMinor > 0) rows.push(["Discount", `-${rupees(d.discountMinor)}`]);
   rows.push(["Shipping", d.shippingMinor > 0 ? rupees(d.shippingMinor) : "Free"]);
-  if (d.taxMinor > 0) rows.push(["Tax", rupees(d.taxMinor)]);
+  if (d.taxMinor > 0) rows.push(["GST", rupees(d.taxMinor)]);
   rows.push([d.paymentStatus === "Paid" ? "Total paid" : d.paymentProvider === "CASHFREE" ? "Total to pay" : "Total to pay on delivery", rupees(d.totalMinor), true]);
   return totalsTable(rows);
 }
