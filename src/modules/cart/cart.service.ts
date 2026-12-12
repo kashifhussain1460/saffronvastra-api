@@ -2,6 +2,7 @@ import { prisma } from "../../database/prisma.js";
 import { generateUUID, hashToken } from "../../common/crypto.utils.js";
 import { AuthenticatedRequest } from "../../common/auth.middleware.js";
 import { loadPromotionIndex, priceLine, type PromotionIndex } from "../discounts/pricing.js";
+import { variantImageUrl } from "../catalogue/productOptions.js";
 
 export interface CartOwner {
   userId: string | null;
@@ -84,10 +85,8 @@ export function formatCartResponse(cart: any, promotions: PromotionIndex = new M
   const items = (cart.items || []).map((item: any) => {
     const variant = item.variant;
     const product = variant?.product;
-    const coverImage =
-      product?.images?.find((img: any) => img.isCover)?.url ||
-      product?.images?.[0]?.url ||
-      "/images/brand/logo_emblem.png";
+    // the photo of this version when the product is sold in versions, else the cover
+    const coverImage = variantImageUrl(product, variant, "/images/brand/logo_emblem.png");
 
     // The cart shows the current catalogue price, with any live sale applied: the same price checkout charges.
     const line = product ? priceLine(variant, product, promotions, now) : null;
@@ -125,6 +124,8 @@ export function formatCartResponse(cart: any, promotions: PromotionIndex = new M
             embroidery: product.embroidery,
             availabilityMode: product.availabilityMode,
             leadTimeDays: product.leadTimeDays,
+            // the name of the product's versions (e.g. "Embroidery"); null for products chosen by size only
+            optionLabel: product.optionLabel ?? null,
             image: coverImage,
           }
         : null,

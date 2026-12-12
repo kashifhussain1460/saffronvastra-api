@@ -13,6 +13,7 @@ import { refundableMinor } from "../payments/refunds.service.js";
 import { background } from "../../common/background.js";
 import { loadPromotionIndex, priceLine, type PromotionIndex, type PromotionRule } from "../discounts/pricing.js";
 import { recordConversion, resolveAttribution } from "../marketing/attribution.js";
+import { variantImageUrl } from "../catalogue/productOptions.js";
 
 export interface QuoteParams {
   owner: CartOwner;
@@ -85,10 +86,8 @@ export async function resolveLineItems(
       const price = priceLine(variant, variant.product, promotions, now);
       const unitPriceMinor = price.unitPriceMinor;
       const lineTotalMinor = unitPriceMinor * item.quantity;
-      const coverImage =
-        variant.product.images.find((img) => img.isCover)?.url ||
-        variant.product.images[0]?.url ||
-        "/images/brand/logo_emblem.png";
+      // the photo of this version when the product is sold in versions, else the cover
+      const coverImage = variantImageUrl(variant.product, variant, "/images/brand/logo_emblem.png");
 
       resolved.push({
         variantId: variant.id,
@@ -122,10 +121,7 @@ export async function resolveLineItems(
         const price = priceLine(variant, product, promotions, now);
         const unitPriceMinor = price.unitPriceMinor;
         const lineTotalMinor = unitPriceMinor * item.quantity;
-        const coverImage =
-          product.images?.find((img: any) => img.isCover)?.url ||
-          product.images?.[0]?.url ||
-          "/images/brand/logo_emblem.png";
+        const coverImage = variantImageUrl(product, variant, "/images/brand/logo_emblem.png");
 
         resolved.push({
           variantId: variant.id,
@@ -417,6 +413,8 @@ export async function placeOrder(
               sku: item.variant.sku,
               size: item.variant.size,
               colour: item.variant.colourName,
+              // kept with the line so its version ("Embroidery: High Embroidery") can be shown later
+              optionLabel: item.product.optionLabel ?? null,
               quantity: item.quantity,
               unitPriceMinor: item.unitPriceMinor,
               taxMinor: quote.lineTaxesMinor[index] ?? 0,
@@ -511,7 +509,7 @@ export async function placeOrder(
             ],
           },
           unitPrice: it.unitPriceMinor / 100,
-          color: { name: it.colour || "Jaipur Saffron" },
+          color: { name: it.colour || "Jaipur Saffron", ...(it.optionLabel ? { label: it.optionLabel } : {}) },
         })),
         shipments: [],
         statusHistory: [initialStatus],
@@ -942,6 +940,7 @@ export async function getAdminOrders(filters: {
         image: it.productImage,
         size: it.size,
         colour: it.colour,
+        optionLabel: it.optionLabel ?? null,
         quantity: it.quantity,
         unitPriceMinor: it.unitPriceMinor,
         lineTotalMinor: it.lineTotalMinor,

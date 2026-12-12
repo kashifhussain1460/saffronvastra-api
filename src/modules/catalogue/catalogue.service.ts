@@ -2,6 +2,7 @@ import { prisma } from "../../database/prisma.js";
 import { slugFromText } from "../../common/slug.js";
 import { withRealRatings } from "../reviews/reviews.router.js";
 import { measurementsForWrite, normalizeMeasurements } from "./measurements.js";
+import { OPTION_VALUE_MAX, normalizeOptionLabel } from "./productOptions.js";
 
 export interface ProductFilterParams {
   categorySlug?: string;
@@ -499,6 +500,7 @@ interface NormalizedProduct {
   description: string;
   material: string | null;
   embroidery: string | null;
+  optionLabel: string | null;
   careInstructions: string | null;
   shortDescription: string | null;
   brand: string | null;
@@ -575,6 +577,7 @@ function normalizeProductFields(data: any): NormalizedProduct {
     description,
     material: optionalText(data.material, "Material", 120),
     embroidery: optionalText(data.embroidery, "Embroidery", 120),
+    optionLabel: normalizeOptionLabel(data.optionLabel),
     careInstructions: optionalText(data.careInstructions, "Care instructions", 1000),
     shortDescription: optionalText(data.shortDescription, "Short description", 500),
     brand: optionalText(data.brand, "Brand", 80),
@@ -618,12 +621,16 @@ function normalizeImages(images: any, title: string) {
     const url = typeof img === "string" ? img : img?.url;
     if (typeof url !== "string" || !IMAGE_URL_PATTERN.test(url)) throw httpError(400, "Image URL is not valid");
     const altText = typeof img === "string" ? title : String(img.altText || title).slice(0, 200);
-    return { url, altText };
+    // the product version this photo shows (see productOptions.ts); empty = every version
+    const tag = typeof img === "string" ? "" : typeof img?.optionValue === "string" ? img.optionValue.trim() : "";
+    if (tag.length > OPTION_VALUE_MAX) throw httpError(400, `A photo's version name must be ${OPTION_VALUE_MAX} characters or fewer`);
+    return { url, altText, optionValue: tag || null };
   });
 }
 
 // Exported for tests. While colour variants are switched off in the admin panel (Website lib/features.ts),
-// every size arrives under the default colour "Standard" / #1A1A1A, or with no colour at all.
+// every size arrives under the default colour "Standard" / #1A1A1A, or with no colour at all. A product with an
+// optionLabel sends its versions here as colour names ("High Embroidery"), one variant per version and size.
 export function normalizeVariants(variants: any) {
   if (variants === undefined) return undefined;
   if (!Array.isArray(variants)) throw httpError(400, "Variants must be a list");
@@ -683,11 +690,23 @@ const PRODUCT_INCLUDE = {
 
 const PUBLISH_NEEDS_IMAGE = "Add at least one product image before publishing";
 
+// A photo can only be tagged with a version the product sells; an ordinary product's photos carry no tag.
+function checkImageTags<T extends { optionValue: string | null }>(images: T[], optionLabel: string | null, versions: string[]): T[] {
+  if (!optionLabel) return images.map((img) => ({ ...img, optionValue: null }));
+  const known = new Set(versions);
+  for (const img of images) {
+    if (img.optionValue && !known.has(img.optionValue)) {
+      throw httpError(400, `A photo is set to "${img.optionValue}", which is not one of this product's versions`);
+    }
+  }
+  return images;
+}
+
 export async function createProduct(data: any) {
   const fields = normalizeProductFields(data);
-  const images = normalizeImages(data.images, fields.title) ?? [];
   const variants = normalizeVariants(data.variants);
   if (!variants) throw httpError(400, "At least one size/colour variant is required");
+  const images = checkImageTags(normalizeImages(data.images, fields.title) ?? [], fields.optionLabel, variants.map((v) => v.colourName));
   if (fields.status === "Active" && images.length === 0) throw httpError(400, PUBLISH_NEEDS_IMAGE);
   const collectionIds = (await normalizeCollectionIds(data.collectionIds)) ?? [];
   const measurements = normalizeMeasurements(data.measurements);
@@ -715,6 +734,7 @@ export async function createProduct(data: any) {
             productId: product.id,
             url: img.url,
             altText: img.altText,
+            optionValue: img.optionValue,
             isCover: idx === 0,
             sortOrder: idx,
           })),
@@ -777,6 +797,7 @@ export async function updateProduct(id: string, data: any) {
     description: has("description") ? data.description : existing.description,
     material: has("material") ? data.material : existing.material,
     embroidery: has("embroidery") ? data.embroidery : existing.embroidery,
+    optionLabel: has("optionLabel") ? data.optionLabel : existing.optionLabel,
     careInstructions: has("careInstructions") ? data.careInstructions : existing.careInstructions,
     shortDescription: has("shortDescription") ? data.shortDescription : existing.shortDescription,
     brand: has("brand") ? data.brand : existing.brand,
@@ -797,8 +818,14 @@ export async function updateProduct(id: string, data: any) {
     isNewArrival: has("isNewArrival") ? data.isNewArrival : existing.isNewArrival,
     categoryId: has("categoryId") ? data.categoryId : existing.categoryId,
   });
-  const images = normalizeImages(data.images, fields.title);
   const variants = normalizeVariants(data.variants);
+  const rawImages = normalizeImages(data.images, fields.title);
+  const versionNames = variants
+    ? variants.map((v) => v.colourName)
+    : rawImages && fields.optionLabel
+      ? (await prisma.productVariant.findMany({ where: { productId: id, status: "Active" }, select: { colourName: true } })).map((v) => v.colourName)
+      : [];
+  const images = rawImages ? checkImageTags(rawImages, fields.optionLabel, versionNames) : undefined;
   // absent = keep the stored measurements; null or no rows = clear them
   const measurements = normalizeMeasurements(data?.measurements);
   const collectionIds = await normalizeCollectionIds(data.collectionIds);
@@ -827,6 +854,7 @@ export async function updateProduct(id: string, data: any) {
               productId: id,
               url: img.url,
               altText: img.altText,
+              optionValue: img.optionValue,
               isCover: idx === 0,
               sortOrder: idx,
             })),

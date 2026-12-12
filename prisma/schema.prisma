@@ -187,6 +187,9 @@ model Product {
   description       String
   material          String?
   embroidery        String?
+  // A product sold in versions (for example "Embroidery": High / Medium / Low): the name of that choice. Each version is
+  // stored in the variants' colourName (sizes repeat per version); null = an ordinary product chosen by size only.
+  optionLabel       String?
   basePriceMinor    Int // In minor units (paise) e.g. 1149900 for ₹11,499
   comparePriceMinor Int?
   currency          String    @default("INR")
@@ -314,6 +317,8 @@ model ProductImage {
   mediaAssetId String?
   url          String
   altText      String   @default("")
+  // The product version this photo shows (a variant colourName, e.g. "High Embroidery"); null = every version.
+  optionValue  String?
   sortOrder    Int      @default(0)
   isCover      Boolean  @default(false)
   createdAt    DateTime @default(now())
@@ -461,6 +466,8 @@ model OrderItem {
   sku                    String
   size                   String
   colour                 String
+  // The product's option name when the line is a version (colour then holds the version, e.g. "High Embroidery").
+  optionLabel            String?
   quantity               Int      @default(1)
   unitPriceMinor         Int
   taxMinor               Int      @default(0)
